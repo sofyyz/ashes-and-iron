@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="960" y1="0" x2="960" y2="1080" gradientUnits="userSpaceOnUse"><stop stop-color="#171c27"/><stop offset=".48" stop-color="#292522"/><stop offset="1" stop-color="#080909"/></linearGradient>
+    <linearGradient id="mist" x1="0" y1="580" x2="1920" y2="580" gradientUnits="userSpaceOnUse"><stop stop-color="#bac0c4" stop-opacity="0"/><stop offset=".5" stop-color="#aeb3b5" stop-opacity=".22"/><stop offset="1" stop-color="#bac0c4" stop-opacity="0"/></linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#c2c4c4"/><stop offset=".25" stop-color="#59616a"/><stop offset=".55" stop-color="#252b33"/><stop offset=".8" stop-color="#8b8d8d"/><stop offset="1" stop-color="#252629"/></linearGradient>
+    <linearGradient id="cloth" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4d211b"/><stop offset=".5" stop-color="#231614"/><stop offset="1" stop-color="#090b0d"/></linearGradient>
+    <linearGradient id="fire" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe3a2"/><stop offset=".35" stop-color="#d36a2d"/><stop offset="1" stop-color="#46170c" stop-opacity="0"/></linearGradient>
+    <radialGradient id="moon"><stop stop-color="#d0c5ae" stop-opacity=".65"/><stop offset="1" stop-color="#b9a88e" stop-opacity="0"/></radialGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="32"/></filter>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 .12"/></feComponentTransfer><feBlend in="SourceGraphic" mode="soft-light"/></filter>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <circle cx="1310" cy="255" r="340" fill="url(#moon)"/>
+  <circle cx="1310" cy="255" r="112" fill="#b8b1a0" fill-opacity=".14"/>
+  <!-- distant broken city -->
+  <g fill="#0b0d10" opacity=".94">
+    <path d="M0 584 76 548 106 579 161 502 199 559 249 529 274 579 322 521 360 580 406 544 446 583 498 511 528 571 587 544 635 595 688 525 727 575 770 530 822 581 860 505 895 570 945 527 1005 580 1056 512 1100 573 1143 535 1190 587 1244 512 1277 570 1327 524 1378 575 1422 512 1462 565 1501 529 1549 579 1603 520 1656 581 1697 522 1740 565 1790 501 1829 568 1871 526 1920 576V810H0Z"/>
+    <path d="M220 585V346l42-46 42 46v239h-24V395h-35v190Zm555 0V289l37-51 37 51v296h-25V349h-26v236Zm720 0V320l48-63 48 63v265h-27V379h-42v206Zm225 0V384l32-39 32 39v201h-22V429h-20v156Z"/>
+    <path d="M0 665 148 622l78 31 113-62 83 51 96-30 79 48 122-55 80 50 92-32 85 44 122-56 96 42 83-43 117 49 106-56 100 50 95-48 104 48v210H0Z" fill="#111316"/>
+  </g>
+  <!-- ruined cathedral silhouette -->
+  <g fill="#080a0c" stroke="#303237" stroke-width="5" opacity=".95">
+    <path d="M690 637V321l60-90 60 90v316h-44V383h-32v254Z"/>
+    <path d="M770 421h90v216h-90zM850 500l58-72 58 72v137H850Z"/>
+    <path d="M1020 637V340l62-92 62 92v297h-43V404h-38v233Z"/>
+    <path d="M1095 466h146v171h-146zM1120 466v-75l48-62 48 62v75"/>
+    <path d="M1230 637V420l53-77 53 77v217h-38V468h-32v169Z"/>
+  </g>
+  <!-- ground and layered fog -->
+  <path d="M0 700 220 665 420 716 675 662 900 720 1130 674 1360 713 1590 660 1920 710V1080H0Z" fill="#090b0c"/>
+  <path d="M0 770c260-100 430 35 690-37s490-7 690-44 360 30 540-2v150H0Z" fill="#60676a" fill-opacity=".12" filter="url(#blur)"/>
+  <rect y="620" width="1920" height="250" fill="url(#mist)"/>
+  <!-- distant cinders -->
+  <g fill="#d27b45" opacity=".75"><circle cx="330" cy="690" r="3"/><circle cx="470" cy="740" r="2"/><circle cx="1260" cy="671" r="3"/><circle cx="1430" cy="736" r="2"/><circle cx="1620" cy="680" r="3"/><circle cx="880" cy="728" r="2"/></g>
+  <!-- left combatant: ash knight -->
+  <g transform="translate(620 280)" stroke-linejoin="round">
+    <path d="M-88 340-142 540l-24 154 80 14 38-148 22-100 40 108 3 139 81-5-2-166-40-202Z" fill="#151719" stroke="#070809" stroke-width="16"/>
+    <path d="M-127 551l-34 123 70 18 30-133m80-5 5 135 77-3-15-148" fill="url(#steel)" stroke="#0a0c0e" stroke-width="9"/>
+    <path d="M-115 330-185 415l18 178 73-14 12-128 35 13 25 120 82 7 15-178-70-89Z" fill="url(#cloth)" stroke="#0b0c0e" stroke-width="14"/>
+    <path d="M-103 333-59 296 5 313 62 351 34 479l-65 44-93-44Z" fill="url(#steel)" stroke="#090b0d" stroke-width="13"/>
+    <path d="M-87 345-55 327l39 13-8 111-53 19-32-30Z" fill="#252a30" stroke="#9d9b8e" stroke-opacity=".35" stroke-width="5"/>
+    <path d="M-145 362-192 418l-22 110 42 20 51-95 24-75m126-16 51 72 16 104-46 13-40-89-29-70" fill="url(#steel)" stroke="#090b0d" stroke-width="16"/>
+    <path d="M-201 513l-26 74 50 16 28-65m172-8 26 66 54-10-21-83" fill="#4b4f51" stroke="#090b0d" stroke-width="9"/>
+    <path d="M-105 296-112 230l40-62 67 4 42 61-11 74-66 37Z" fill="url(#steel)" stroke="#090b0d" stroke-width="14"/>
+    <path d="M-104 247l27-48 62-2 39 49-10 39-56 17-53-24Z" fill="#171b20" stroke="#b7b4a7" stroke-opacity=".5" stroke-width="5"/>
+    <path d="M-79 259h68" stroke="#d49a5d" stroke-width="7"/><path d="M-43 240v58" stroke="#070809" stroke-width="8"/>
+    <path d="M-142 389-190 444l-28 83 17 42 19-11 28-73 47-48" fill="url(#steel)" stroke="#080a0b" stroke-width="8"/>
+    <path d="M-216 557 10 136" stroke="#d0d0cb" stroke-width="9"/><path d="M-228 563 1 137" stroke="#53585d" stroke-width="4"/>
+    <path d="M-27 173 40 118 56 133-12 191Z" fill="#a58b58" stroke="#111" stroke-width="6"/>
+    <path d="M-44 199-12 218" stroke="#6c4c2b" stroke-width="22"/>
+    <path d="M-193 448l-22 91 18 9 37-82" fill="#8d918e" fill-opacity=".35"/>
+  </g>
+  <!-- right combatant: hooded pyromancer -->
+  <g transform="translate(1320 315)" stroke-linejoin="round">
+    <path d="M-90 325-135 522l-44 166 80 20 56-156 24-91 25 110-10 147 85 1 11-168-34-211Z" fill="#0e1113" stroke="#050607" stroke-width="16"/>
+    <path d="M-127 350-191 418l-26 166 73 18 39-136 34-78m118-30 54 80 24 145-58 17-49-123-30-75" fill="url(#cloth)" stroke="#08090b" stroke-width="15"/>
+    <path d="M-117 338-55 299 25 323 70 381 38 496l-80 43-103-50Z" fill="#34393c" stroke="#08090b" stroke-width="14"/>
+    <path d="M-106 344-63 326l62 15 31 116-60 53-78-48Z" fill="#181d21" stroke="#777a79" stroke-opacity=".32" stroke-width="6"/>
+    <path d="M-142 378-192 444l-35 91 40 32 59-92 36-74m121-18 45 86 9 90-45 9-34-81-43-65" fill="#252a2d" stroke="#08090b" stroke-width="13"/>
+    <path d="M-95 299-144 225l39-113 91-26 80 72 4 104-68 65Z" fill="url(#cloth)" stroke="#060708" stroke-width="18"/>
+    <path d="M-91 235-62 162l59-21 53 46-10 60-68 39Z" fill="#16191d" stroke="#77716a" stroke-opacity=".7" stroke-width="6"/>
+    <path d="M-76 218h42" stroke="#d9a36a" stroke-width="7"/><path d="M-8 211h39" stroke="#d9a36a" stroke-width="7"/>
+    <path d="M-156 392-206 467l-37 99 17 33 23-14 38-84 57-72" fill="#272c30" stroke="#08090b" stroke-width="8"/>
+    <path d="M-224 585 108 140" stroke="#6f777d" stroke-width="10"/><path d="M-234 595 114 143" stroke="#c2b9a1" stroke-width="4"/>
+    <path d="M83 166 140 91 165 107 111 185Z" fill="#a15b2c" stroke="#160d09" stroke-width="7"/>
+    <path d="M118 80c-25-28-8-54 10-78 1 24 19 31 21 55 15-22 22-31 19-56 39 41 27 90-6 105-17 8-33-2-44-26Z" fill="url(#fire)"/>
+    <path d="M-140 440 3 503l-36 103-146-44Z" fill="#3b1e19" fill-opacity=".8"/>
+    <path d="M-137 560l-35 120 64 20 37-126m78-14 2 137 75 0-3-145" fill="url(#steel)" stroke="#08090b" stroke-width="8"/>
+  </g>
+  <!-- foreground rubble and cinders -->
+  <g fill="#151719"><path d="m0 890 190-45 112 33-60 69-200 39Z"/><path d="m400 946 96-57 132 34 54 71-191 34Z"/><path d="m1120 917 135-52 126 39 20 69-220 55Z"/><path d="m1620 920 180-47 120 67-80 93-235-31Z"/></g>
+  <g fill="#bd6c3c" opacity=".7"><circle cx="284" cy="853" r="4"/><circle cx="451" cy="817" r="2"/><circle cx="1003" cy="900" r="3"/><circle cx="1512" cy="844" r="4"/><circle cx="1760" cy="802" r="2"/></g>
+  <rect width="1920" height="1080" fill="#000" opacity=".22"/>
+  <rect width="1920" height="1080" filter="url(#grain)" opacity=".2"/>
+</svg>
