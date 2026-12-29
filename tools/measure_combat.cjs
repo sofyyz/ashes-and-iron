@@ -45,10 +45,9 @@ for (const id of ["dagger", "arming", "longsword", "mace", "axe", "spear", "halb
   inp.stance = "mid"; inp.grip = "normal";
   for (let i = 0; i < 120; i++) stepIsolated(world, foe, inp); // settle 1s in guard
   const startDir = { ...me.weapon.dir };
-  const targetDir = norm3(0.02 + 1.1 * 0.46, 0.08, 0.99 + 0.08);
-  const fullAngle = ang(startDir, targetDir);
   let prevTip = F.tipWorld(me);
-  let peakTip = 0, peakOmega = 0, t80 = -1, tPeak = 0, overshoot = 0;
+  let peakTip = 0, peakOmega = 0, tPeak = 0;
+  const travelledSeries = [];
   inp.attack = true; inp.aimX = 1.1; inp.aimY = 0;
   const steps = 240;
   for (let i = 0; i < steps; i++) {
@@ -59,9 +58,13 @@ for (const id of ["dagger", "arming", "longsword", "mace", "axe", "spear", "halb
     const om = Math.hypot(me.weapon.omega.x, me.weapon.omega.y, me.weapon.omega.z);
     if (ts > peakTip) { peakTip = ts; tPeak = (i + 1) * DT; }
     peakOmega = Math.max(peakOmega, om);
-    const travelled = ang(startDir, me.weapon.dir);
-    if (t80 < 0 && travelled >= fullAngle * 0.8) t80 = (i + 1) * DT;
-    overshoot = Math.max(overshoot, travelled - fullAngle);
+    travelledSeries.push(ang(startDir, me.weapon.dir));
+  }
+  const fullAngle = Math.max(...travelledSeries);
+  let t80 = -1, overshoot = 0;
+  for (let i = 0; i < steps; i++) {
+    if (t80 < 0 && travelledSeries[i] >= fullAngle * 0.8) t80 = (i + 1) * DT;
+    overshoot = Math.max(overshoot, travelledSeries[i] - fullAngle);
   }
   console.log(`${id.padEnd(10)} I=${F.weaponInertia(WEAPONS[id]).toFixed(2)}kg·m²  t80=${t80 < 0 ? "n/a" : t80.toFixed(2) + "s"}  peakTip=${peakTip.toFixed(1)}m/s @${tPeak.toFixed(2)}s  peakΩ=${peakOmega.toFixed(1)}rad/s  overshoot=${(overshoot * 57.3).toFixed(0)}°`);
 }

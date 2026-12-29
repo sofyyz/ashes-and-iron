@@ -111,18 +111,25 @@ function equipped(weaponId) {
 }
 
 function stepResponseT80(weaponId) {
-  const { me, run } = equipped(weaponId);
-  const inp = F.emptyInput(me.yaw);
+  // Pass 1: settle at full aim to learn the true swept angle of this weapon.
+  const a = equipped(weaponId);
+  const inpA = F.emptyInput(a.me.yaw);
+  inpA.stance = "mid";
+  a.run(inpA, 120);
+  const startA = { ...a.me.weapon.dir };
+  inpA.attack = true; inpA.aimX = 1.1;
+  a.run(inpA, 240);
+  const full = ang(startA, a.me.weapon.dir);
+  // Pass 2: fresh fighter, time to cover 80% of that swept angle.
+  const b = equipped(weaponId);
+  const inp = F.emptyInput(b.me.yaw);
   inp.stance = "mid";
-  run(inp, 120);
-  const startDir = { ...me.weapon.dir };
+  b.run(inp, 120);
+  const startB = { ...b.me.weapon.dir };
   inp.attack = true; inp.aimX = 1.1;
-  const wDef = WEAPONS[weaponId];
-  const dirScale = Math.min(1.35, Math.max(0.55, 0.68 / Math.max(0.35, wDef.length)));
-  const full = ang(startDir, norm3(0.02 + 1.1 * dirScale, 0.08, 0.99 + 0.08));
-  for (let i = 0; i < 300; i++) {
-    run(inp, 1);
-    if (ang(startDir, me.weapon.dir) >= full * 0.8) return (i + 1) * DT;
+  for (let i = 0; i < 360; i++) {
+    b.run(inp, 1);
+    if (ang(startB, b.me.weapon.dir) >= full * 0.8) return (i + 1) * DT;
   }
   return Infinity;
 }

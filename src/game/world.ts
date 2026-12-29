@@ -623,8 +623,8 @@ function moveFighter(world: World, f: Fighter, dt: number) {
   // angular acceleration, so a laden fighter cannot snap 90° in half a
   // second, and a fighter mid-swing can barely turn at all — you face where
   // your feet were planted when you committed. Spin-flicks die here.
-  const maxRate = (f.kind === "bell" ? 0.8 : f.kind === "hound" ? 2.4 : 1.65 * (0.5 + 0.5 * f.consciousness))
-    * Math.pow(load, 0.7) * (1 - f.fatigue * 0.35) * (inp.attack || f.thrustT > 0 ? 0.42 : inp.guard ? 0.62 : 1);
+  const maxRate = (f.kind === "bell" ? 0.8 : f.kind === "hound" ? 2.4 : 1.85 * (0.5 + 0.5 * f.consciousness))
+    * Math.pow(load, 0.7) * (1 - f.fatigue * 0.35) * (inp.attack || f.thrustT > 0 ? 0.5 : inp.guard ? 0.65 : 1);
   let yawVel = f.buffs.yawVel ?? 0;
   const diffYaw = angleDiff(inp.yaw, f.yaw);
   const wantVel = clamp(diffYaw * 6, -maxRate, maxRate);

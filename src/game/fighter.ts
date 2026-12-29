@@ -502,7 +502,7 @@ function weaponTarget(f: Fighter): { hand: V3; dir: V3 } {
     const shoulder = v(0.22, 1.43, 0);
     const delta = sub(hand, shoulder);
     const distance = len(delta);
-    return distance > 0.59 ? add(shoulder, mul(delta, 0.59 / distance)) : hand;
+    return distance > 0.63 ? add(shoulder, mul(delta, 0.63 / distance)) : hand;
   };
 
   if (f.thrustT > 0) {
@@ -516,45 +516,49 @@ function weaponTarget(f: Fighter): { hand: V3; dir: V3 } {
     };
   }
 
+  // Blade direction by *rotation*, not by nudging a forward-pointing vector:
+  // the gesture swings the point through a real arc around the hand (yaw
+  // around the vertical, pitch around the lateral axis). A committed cut
+  // therefore sweeps well over a hundred degrees from wind-up to
+  // follow-through instead of sliding a forward-pointing blade sideways —
+  // that arc, driven by the hand travelling across the body, is the fencing
+  // feel. Short weapons rotate mostly at the wrist; long hafts rotate less
+  // per unit of gesture because their arc comes from the whole arm and body.
+  const wDef = WEAPONS[f.weapon.id] ?? WEAPONS.dagger;
+  const heftW = weaponHeft(wDef);
+  const yawAmp = clamp(1.3 - heftW * 0.5, 0.85, 1.3);
+  const pitchAmp = clamp(1.05 - heftW * 0.3, 0.7, 1.05);
+  const sweptDir = (scaleYaw: number, scalePitch: number): V3 => {
+    const pt = -ay * scalePitch * pitchAmp;
+    const cp = Math.cos(pt), sp = Math.sin(pt);
+    const pitched = v(restDir.x, restDir.y * cp - restDir.z * sp, restDir.y * sp + restDir.z * cp);
+    return norm(rotY(pitched, ax * scaleYaw * yawAmp));
+  };
+  const handScale = clamp(wDef.length * 0.85, 0.38, 1);
+  const sweptHand = (scale: number): V3 => reachableHand(v(
+    restHand.x + ax * 0.5 * handScale * gripReach * scale,
+    restHand.y + ay * 0.42 * (0.55 + 0.45 * handScale) * scale,
+    restHand.z + (Math.abs(ax) * 0.05 + Math.max(0, ay) * 0.04) * scale,
+  ));
+
   if (guard) {
-    // A guard gesture steers the blade through a broad eight-line defensive window.
-    // The weapon remains close to the body; it does not teleport to an abstract shield point.
+    // A guard steers the blade through a narrower defensive window; the
+    // weapon stays close to the body on a stable, braced line.
     return {
-      hand: reachableHand(v(restHand.x + ax * 0.23, restHand.y + ay * 0.25, restHand.z + 0.06)),
-      dir: norm(v(restDir.x + ax * 0.62, restDir.y + ay * 0.68, restDir.z + 0.1)),
+      hand: reachableHand(v(restHand.x + ax * 0.23 * handScale, restHand.y + ay * 0.25, restHand.z + 0.06)),
+      dir: sweptDir(0.55, 0.62),
     };
   }
 
   if (attack) {
-    // Mouse motion moves the hilt across and up/down through the real reach of the arms.
-    // A horizontal drag therefore sweeps the blade across the opponent instead of merely
-    // turning the sword sideways. Vertical motion selects descending and rising cut lines.
-    // The attack is a continuous target for the inertial weapon solver, not a canned swing.
-    // Short weapons are fought from the wrist: the hand travels less and the blade
-    // angle does more of the work. Long weapons sweep the hilt across the body and
-    // gain their tip speed from the whole arm — but their mass then resists the start.
-    const wDef = WEAPONS[f.weapon.id] ?? WEAPONS.dagger;
-    const handScale = clamp(wDef.length * 0.85, 0.38, 1);
-    const dirScale = clamp(0.68 / Math.max(0.35, wDef.length), 0.55, 1.35);
-    const hand = reachableHand(v(
-      restHand.x + ax * 0.43 * handScale * gripReach,
-      restHand.y + ay * 0.37 * (0.55 + 0.45 * handScale),
-      restHand.z + Math.abs(ax) * 0.045 + Math.max(0, ay) * 0.04,
-    ));
-    const dir = norm(v(
-      restDir.x + ax * dirScale,
-      restDir.y + ay * 0.68,
-      restDir.z + 0.08,
-    ));
-    return { hand, dir };
+    return { hand: sweptHand(1), dir: sweptDir(1, 1) };
   }
 
-  // Resting guard. Tiny input offsets are allowed for fine blade placement, but the Game
-  // controller recentres the gesture on release so a new action always starts predictable.
-  return {
-    hand: reachableHand(v(restHand.x + ax * 0.07, restHand.y + ay * 0.07, restHand.z)),
-    dir: norm(v(restDir.x + ax * 0.28, restDir.y + ay * 0.28, restDir.z)),
-  };
+  // Resting guard uses the same swept mapping at 0.9 scale. Idle aim is ~0,
+  // so the weapon sits in the selected guard; on release the decaying aim
+  // glides the target back through the follow-through arc instead of
+  // snapping it to a different formula — the blade finishes its swing.
+  return { hand: sweptHand(0.9), dir: sweptDir(0.9, 0.9) };
 }
 
 export function updateWeapon(f: Fighter, dt: number) {
@@ -602,7 +606,38 @@ export function updateWeapon(f: Fighter, dt: number) {
   const sinA = len(axisRaw);
   const angle = Math.atan2(sinA, dot(w.dir, target.dir));
   const axis = sinA > 1e-5 ? mul(axisRaw, 1 / sinA) : v(0, 1, 0);
-  let alpha = sub(mul(axis, angle * k), mul(w.omega, c));
+  // Velocity feed-forward: servo the *velocity error* against how fast the
+  // target itself is moving. A continuous mouse gesture is a continuously
+  // moving target, so the blade is dragged through a continuous arc at
+  // gesture speed — sweeping the mouse fences, holding it still brakes.
+  // (Position-only PD can only lunge at static targets and stop dead,
+  // which reads as wooden and amplitude-less.) The estimate is smoothed
+  // and capped; torque/inertia limits still govern how fast it can build.
+  let omegaT = v(f.buffs.omtX ?? 0, f.buffs.omtY ?? 0, f.buffs.omtZ ?? 0);
+  if (f.buffs.tdx === undefined) {
+    f.buffs.tdx = target.dir.x; f.buffs.tdy = target.dir.y; f.buffs.tdz = target.dir.z;
+  } else {
+    const prevDir = v(f.buffs.tdx, f.buffs.tdy, f.buffs.tdz);
+    f.buffs.tdx = target.dir.x; f.buffs.tdy = target.dir.y; f.buffs.tdz = target.dir.z;
+    const axv = cross(prevDir, target.dir);
+    const sl = len(axv);
+    const angT = Math.atan2(sl, dot(prevDir, target.dir));
+    if (sl > 1e-6 && angT > 1e-5) {
+      let inst = mul(axv, (angT / sl) * (1 / dt));
+      const il = len(inst);
+      if (il > 14) inst = mul(inst, 14 / il);
+      const blend = Math.min(1, dt * 16);
+      omegaT = v(
+        omegaT.x + (inst.x - omegaT.x) * blend,
+        omegaT.y + (inst.y - omegaT.y) * blend,
+        omegaT.z + (inst.z - omegaT.z) * blend,
+      );
+    } else {
+      omegaT = mul(omegaT, Math.max(0, 1 - dt * 10));
+    }
+    f.buffs.omtX = omegaT.x; f.buffs.omtY = omegaT.y; f.buffs.omtZ = omegaT.z;
+  }
+  let alpha = sub(mul(axis, angle * k), mul(sub(w.omega, omegaT), c));
   // Gravity droop: a head-heavy weapon sags when the hands cannot hold it.
   // The PD controller counters it, so the sag shows as a small steady-state
   // offset that grows with fatigue — the blade visibly sinks when tired.
@@ -646,7 +681,27 @@ export function updateWeapon(f: Fighter, dt: number) {
     * (lunging ? 3.2 : 1) * (f.kind === "bell" ? 0.55 : 1);
   const kHand = commit ? 70 : guarding ? 38 : 24;
   const cHand = 2 * (commit ? 0.9 : guarding ? 1.1 : 1.0) * Math.sqrt(kHand);
-  let acc = sub(mul(sub(handTarget, w.hand), kHand), mul(w.handVel, cHand));
+  // Hand velocity feed-forward, same idea as the blade: a hand target that
+  // keeps travelling (continuous gesture) pulls the hand along with it
+  // instead of the spring always chasing a step change from rest.
+  let handVelT = v(f.buffs.hvtX ?? 0, f.buffs.hvtY ?? 0, f.buffs.hvtZ ?? 0);
+  if (f.buffs.thx === undefined) {
+    f.buffs.thx = target.hand.x; f.buffs.thy = target.hand.y; f.buffs.thz = target.hand.z;
+  } else {
+    const prevHand = v(f.buffs.thx, f.buffs.thy, f.buffs.thz);
+    f.buffs.thx = target.hand.x; f.buffs.thy = target.hand.y; f.buffs.thz = target.hand.z;
+    let instH = mul(sub(target.hand, prevHand), 1 / dt);
+    const ih = len(instH);
+    if (ih > 7) instH = mul(instH, 7 / ih);
+    const blendH = Math.min(1, dt * 14);
+    handVelT = v(
+      handVelT.x + (instH.x - handVelT.x) * blendH,
+      handVelT.y + (instH.y - handVelT.y) * blendH,
+      handVelT.z + (instH.z - handVelT.z) * blendH,
+    );
+    f.buffs.hvtX = handVelT.x; f.buffs.hvtY = handVelT.y; f.buffs.hvtZ = handVelT.z;
+  }
+  let acc = sub(mul(sub(handTarget, w.hand), kHand), mul(sub(w.handVel, handVelT), cHand));
   const a = len(acc);
   if (a > accMax) acc = mul(acc, accMax / a);
   w.handVel = add(w.handVel, mul(acc, dt));

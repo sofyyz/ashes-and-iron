@@ -113,7 +113,7 @@ function fight(world: World, f: Fighter, brain: Brain, foe: Fighter, skill: numb
       brain.phase = 2;
       // Strike phase must last until the now-slower blade actually crosses
       // the opponent; a halberd sweep is a long travel.
-      brain.timer = 0.55 + (def ? weaponHeft(def) : 0.3) * 0.45 + world.rand() * 0.15;
+      brain.timer = 0.7 + (def ? weaponHeft(def) : 0.3) * 0.5 + world.rand() * 0.15;
     } else {
       brain.phase = 3;
       const heft = def ? weaponHeft(def) : 0.3;

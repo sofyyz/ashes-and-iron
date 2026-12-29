@@ -18,7 +18,7 @@ const THRESHOLD: Record<Material, Record<DamageType, number>> = {
   none: { cut: 3, pierce: 3, blunt: 3 },
   cloth: { cut: 18, pierce: 14, blunt: 10 },
   leather: { cut: 15, pierce: 16, blunt: 8 },
-  mail: { cut: 58, pierce: 36, blunt: 12 },
+  mail: { cut: 72, pierce: 36, blunt: 12 },
   plate: { cut: 175, pierce: 98, blunt: 20 },
 };
 const TRANSFER: Record<Material, number> = { none: 1, cloth: 0.8, leather: 0.85, mail: 0.72, plate: 0.52 };
@@ -399,8 +399,11 @@ function hitBody(world: World, a: Fighter, b: Fighter, s: Sample, def: WeaponDef
   }
 
   if (res.penetrated > 0) {
-    a.weapon.omega = mul(a.weapon.omega, 0.22);
-    a.weapon.handVel = mul(a.weapon.handVel, 0.32);
+    // Follow-through: a blade that bites keeps travelling past the target
+    // (dragged by the cut), it does not stop dead on the surface. Only a
+    // lodged blade (below) or a clang off armour (else branch) kills it.
+    a.weapon.omega = mul(a.weapon.omega, 0.5);
+    a.weapon.handVel = mul(a.weapon.handVel, 0.55);
     const bite = res.penetrated * def.bite * (thrusting ? 1 : 0.8);
     if (b.alive && bite > (a.flags.has("livingblade") ? 115 : 48) && !b.injuries[CAPSULES[best.cap][3]].severed) {
       lodge(world, a, b, "body", point, bite / 190);
