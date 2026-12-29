@@ -69,14 +69,20 @@ function fight(world: World, f: Fighter, brain: Brain, foe: Fighter, skill: numb
   else if (d < ideal - 0.4) inp.mz = -0.8;
   if (d < reach + 2) inp.mx = brain.side * (brain.phase === 0 ? 0.45 : 0.15);
   if (foe.ragdoll > 0 && d > 1.1) inp.mz = 1;
+  // Footwork is deliberate at fighting distance: a bot that is already inside
+  // the opponent's reach creeps rather than sprinting through the swing arc,
+  // and does not charge during its own wind-up (mass is committed backwards).
+  if (d < reach + 1.2 && brain.phase !== 2 && inp.mz > 0.45) inp.mz = 0.45;
 
   // defend against an incoming swing, with a human-like reaction delay
   // React to the strike itself (blade already moving fast), not to the
   // wind-up pose — otherwise every telegraphed swing is parried forever.
-  // The reaction roll also fails sometimes, scaled by skill and fatigue.
-  const threatened = foe.input.attack && d < weaponLength(foe) + 1.4 && len(foe.weapon.omega) > 4.2;
+  // Heavy weapons turn over slowly, so their blades cross the speed
+  // threshold earlier in the swing; the reaction roll also fails sometimes,
+  // scaled by skill and fatigue.
+  const threatened = foe.input.attack && d < weaponLength(foe) + 1.4 && len(foe.weapon.omega) > 2.9;
   brain.seenAttack = threatened ? brain.seenAttack + dt : 0;
-  if (brain.seenAttack > 0.42 - skill * 0.25 && brain.phase !== 2 && skill > 0.2 && f.fatigue < 0.85) {
+  if (brain.seenAttack > 0.34 - skill * 0.17 && brain.phase !== 2 && skill > 0.2 && f.fatigue < 0.85) {
     if (world.rand() < 0.25 + skill * 0.35) {
       inp.stance = "hang";
       inp.guard = true;
@@ -93,9 +99,10 @@ function fight(world: World, f: Fighter, brain: Brain, foe: Fighter, skill: numb
       if (d < reach + 0.7 && facing) {
         brain.phase = 1;
         // Wind-up lasts as long as the weapon needs to come around: a
-        // dagger bot commits fast, a halberd bot telegraphs.
+        // dagger bot commits fast, a halberd bot visibly hauls its haft
+        // back and holds the tension before it lets go.
         const heft = def ? weaponHeft(def) : 0.3;
-        brain.timer = 0.42 - skill * 0.12 + heft * 0.55 + world.rand() * 0.15;
+        brain.timer = 0.38 - skill * 0.1 + heft * 0.65 + world.rand() * 0.22;
         brain.side = world.rand() < 0.5 ? -1 : 1;
         brain.stuckT = world.rand(); // attack variant
       } else {
@@ -104,11 +111,13 @@ function fight(world: World, f: Fighter, brain: Brain, foe: Fighter, skill: numb
       }
     } else if (brain.phase === 1) {
       brain.phase = 2;
-      brain.timer = 0.45 + (def ? weaponHeft(def) : 0.3) * 0.35;
+      // Strike phase must last until the now-slower blade actually crosses
+      // the opponent; a halberd sweep is a long travel.
+      brain.timer = 0.55 + (def ? weaponHeft(def) : 0.3) * 0.45 + world.rand() * 0.15;
     } else {
       brain.phase = 3;
       const heft = def ? weaponHeft(def) : 0.3;
-      brain.timer = 0.3 + (1 - skill) * 0.7 + f.fatigue * 1.7 + heft * 0.4 + world.rand() * 0.35;
+      brain.timer = 0.35 + (1 - skill) * 0.7 + f.fatigue * 1.9 + heft * 0.5 + world.rand() * 0.3;
     }
   }
 
