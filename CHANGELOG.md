@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — Half Sword combat physics rework
+
+### Weapon inertia and handling
+- Reworked the weapon controller around a real moment of inertia per weapon (`weaponInertia`): angular acceleration is capped by human torque divided by inertia, so a dagger snaps around while a halberd needs a committed wind-up and keeps travelling when released.
+- Peak angular speed now derives from inertia and blade length; heavy heads still hit hard once moving, but cannot be flicked.
+- Reversing a swing that still carries momentum costs torque — frantic mouse movement no longer produces free damage.
+- The hand is a slower spring that must drag the weapon's mass, adding visible lag; grip choice (half/long) changes effective length and inertia.
+- Head-heavy weapons droop under gravity when hands are weak or fatigued, and exhausted hands tremble.
+
+### Body, armour and fatigue
+- Armour load now costs more pace and turning; body pose follows through a softer spring in plate, so the torso lags and settles.
+- Walking is a deliberate ~2.9 m/s with roughly a second of acceleration in armour; sudden stops pitch the torso forward through the balance model.
+- Turn rate while attacking or guarding is reduced, dash costs more fatigue and has a recovery window, kicks are slower.
+- Fatigue costs were rebalanced around real swing effort (inertia-proportional), recover faster while walking, and reduce handling torque at exhaustion.
+
+### Combat resolution and AI
+- Active parries are now probabilistic even with a correct guard — tired defenders and very fast strikes slip through.
+- Damage thresholds for trauma, bleeding, fractures and severing were retuned to the new swing speeds so clean hits still cripple.
+- Bots telegraph heavy weapons with longer wind-ups, react to the strike itself instead of the pose, sometimes misread swings, and take longer breathers when exhausted.
+- Projectiles and thrown weapons were slowed to human throwing speeds; thrusts take longer and drive the body less abruptly.
+- Default weapon mouse sensitivity lowered for finer control (`[` / `]` still adjust it).
+
+### Stability fixes
+- Fixed pre-existing type errors that broke `npm run check`: missing `cape` in fighter views (capes never rendered), missing `flatDist` import in the renderer, and a missing `dot` import.
+- Renamed `useAbility` to `castAbility` and lazy-initialised the match world so `npm run lint` passes cleanly.
+
 ## 1.0.0 — Combat & Presentation Release
 
 ### Combat and controls

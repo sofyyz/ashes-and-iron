@@ -26,7 +26,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Quaternion, Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector";
 
-import { add, clamp, len, lerp, mul, norm, rng, rotY, sub, v, type V3 } from "./math";
+import { add, clamp, flatDist, len, lerp, mul, norm, rng, rotY, sub, v, type V3 } from "./math";
 import { ARMOR, WEAPONS, type Material, type Zone } from "./data";
 import { gripWorld, hasWeapon, shieldWorld, weaponLength, type Fighter } from "./fighter";
 import { MAP, WATER, collideWalls, type Fx, type World } from "./world";
@@ -873,7 +873,7 @@ export class Renderer {
     }
     const marker = f.kind === "hero" ? this.inst("gem", team, undefined, false) : null;
     return {
-      bones, armor: [], head, helm: new TransformNode("helm", this.scene), helmId: "", extras, joints, graveDetails,
+      bones, armor: [], head, helm: new TransformNode("helm", this.scene), helmId: "", extras, joints, graveDetails, cape,
       weapon: new TransformNode("weapon", this.scene), weaponKey: "", shield: null, marker,
       flame: this.inst("cone", "ember", undefined, false), trailT: 0,
     };
@@ -1649,7 +1649,7 @@ export class Renderer {
 
     const swingSpeed = len(f.weapon.omega);
     view.trailT = Math.max(0, view.trailT - dt);
-    if (dt > 0 && f.alive && f.ragdoll <= 0 && hasWeapon(f) && swingSpeed > 7.5 && view.trailT <= 0) {
+    if (dt > 0 && f.alive && f.ragdoll <= 0 && hasWeapon(f) && swingSpeed > 6 && view.trailT <= 0) {
       const trailAt = add(grip, mul(dir, weaponLength(f) * 0.68));
       this.burst(f.weapon.fire > 0 ? "ember" : "spark", trailAt, mul(dir, -1.6), f.weapon.fire > 0 ? 2 : 1, 0.012, -0.7);
       view.trailT = 0.055;

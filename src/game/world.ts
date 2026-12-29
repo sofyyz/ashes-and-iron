@@ -1,4 +1,4 @@
-import { add, angleDiff, clamp, dist, flatDist, len, mul, norm, rng, rotY, sub, v, type V3 } from "./math";
+import { add, angleDiff, clamp, dist, dot, flatDist, len, mul, norm, rng, rotY, sub, v, type V3 } from "./math";
 import { ARMOR, HEROES, RELICS, TREE, WEAPONS, canAllocate, canRefund } from "./data";
 import {
   armHealth, armorMass, createParticles, emptyInput, hasWeapon, knockDown, legHealth, local2world, recomputeStats,
@@ -462,7 +462,7 @@ export function abilityReady(f: Fighter, index: number) {
   return !!a && (f.cooldowns[a.id] ?? 0) <= 0;
 }
 
-export function useAbility(world: World, caster: Fighter, index: number) {
+export function castAbility(world: World, caster: Fighter, index: number) {
   const f = caster.isDouble ? getFighter(world, caster.ownerId) ?? caster : caster;
   const ab = HEROES[f.heroId]?.abilities[index];
   if (!ab || !f.alive || (f.cooldowns[ab.id] ?? 0) > 0 || f.ragdoll > 0) return false;
@@ -476,8 +476,8 @@ export function useAbility(world: World, caster: Fighter, index: number) {
       emit(world, "dust", f.pos);
       break;
     case "charge": {
-      f.vel = add(f.vel, mul(forward, 9));
-      f.buffs.charge = 0.55;
+      f.vel = add(f.vel, mul(forward, 6.8));
+      f.buffs.charge = 0.5;
       f.fatigue = clamp(f.fatigue + 0.1, 0, 1);
       emit(world, "dust", f.pos);
       break;
@@ -488,10 +488,10 @@ export function useAbility(world: World, caster: Fighter, index: number) {
       emit(world, "flame", add(f.pos, v(0, 1.2, 0)));
       break;
     case "flask":
-      world.projectiles.push({ id: world.nextId++, kind: "flask", weapon: "", pos: add(local2world(caster, v(0.2, 1.6, 0.4)), v()), vel: add(mul(forward, 11), v(0, 3.5 + caster.input.aimY * 3, 0)), owner: f.id, team: f.team, age: 0, integrity: 1 });
+      world.projectiles.push({ id: world.nextId++, kind: "flask", weapon: "", pos: add(local2world(caster, v(0.2, 1.6, 0.4)), v()), vel: add(mul(forward, 9.5), v(0, 3.2 + caster.input.aimY * 3, 0)), owner: f.id, team: f.team, age: 0, integrity: 1 });
       break;
     case "knife":
-      world.projectiles.push({ id: world.nextId++, kind: "knife", weapon: "dagger", pos: local2world(caster, v(0.2, 1.45, 0.45)), vel: add(mul(forward, 19), v(0, 0.6 + caster.input.aimY * 4, 0)), owner: f.id, team: f.team, age: 0, integrity: 1 });
+      world.projectiles.push({ id: world.nextId++, kind: "knife", weapon: "dagger", pos: local2world(caster, v(0.2, 1.45, 0.45)), vel: add(mul(forward, 15), v(0, 0.6 + caster.input.aimY * 4, 0)), owner: f.id, team: f.team, age: 0, integrity: 1 });
       break;
     case "trap":
       world.traps.push({ id: world.nextId++, pos: add(f.pos, mul(forward, 1.2)), owner: f.id, team: f.team, armed: true, ttl: 60 });
@@ -584,7 +584,7 @@ export function switchBody(world: World) {
 export function throwWeapon(world: World, f: Fighter) {
   if (!hasWeapon(f) || f.weapon.stuck || f.ragdoll > 0 || !f.alive) return;
   const forward = rotY(v(0, 0, 1), f.yaw);
-  world.projectiles.push({ id: world.nextId++, kind: "thrown", weapon: f.weapon.id, pos: local2world(f, v(0.25, 1.6, 0.5)), vel: add(mul(forward, 15 * f.stats.strength / Math.sqrt(weaponDef(f).mass)), v(0, 1.5 + f.input.aimY * 3, 0)), owner: f.id, team: f.team, age: 0, integrity: f.weapon.integrity });
+  world.projectiles.push({ id: world.nextId++, kind: "thrown", weapon: f.weapon.id, pos: local2world(f, v(0.25, 1.6, 0.5)), vel: add(mul(forward, 10.5 * f.stats.strength / Math.sqrt(weaponDef(f).mass + 0.35)), v(0, 1.5 + f.input.aimY * 3, 0)), owner: f.id, team: f.team, age: 0, integrity: f.weapon.integrity });
   f.weapon.id = "";
   f.weapon.fire = 0;
   f.fatigue = clamp(f.fatigue + 0.08, 0, 1);
@@ -611,16 +611,21 @@ function moveFighter(world: World, f: Fighter, dt: number) {
   const legs = legHealth(f);
   const armor = armorMass(f);
   const weaponMass = hasWeapon(f) ? weaponDef(f).mass : 0;
-  const load = clamp(1 - Math.max(0, armor - 8) * 0.0075 * (1 - clamp(f.stats.carry, 0, 0.8)) - Math.max(0, weaponMass - 1.5) * 0.012, 0.54, 1);
-  const turnLoad = clamp(1 - Math.max(0, armor - 8) * 0.0035 - Math.max(0, weaponMass - 1.5) * 0.035, 0.62, 1);
-  const rate = (f.kind === "bell" ? 2 : f.kind === "hound" ? 7 : 7.5 * (0.5 + 0.5 * f.consciousness)) * turnLoad * (1 - f.fatigue * 0.16);
+  // Load: full plate (~26 kg) + a longsword costs a knight ~23% of his
+  // pace and ~30% of his turning speed; a lightly armoured hunter with a
+  // spear keeps almost everything. Armour is a real trade-off now.
+  const load = clamp(1 - Math.max(0, armor - 6) * 0.011 * (1 - clamp(f.stats.carry, 0, 0.8)) - Math.max(0, weaponMass - 1.2) * 0.03, 0.58, 1);
+  const turnLoad = clamp(1 - Math.max(0, armor - 6) * 0.006 - Math.max(0, weaponMass - 1.2) * 0.04, 0.55, 1);
+  const rate = (f.kind === "bell" ? 1.1 : f.kind === "hound" ? 3.2 : 2.6 * (0.5 + 0.5 * f.consciousness))
+    * turnLoad * (1 - f.fatigue * 0.3) * (inp.attack ? 0.55 : inp.guard ? 0.7 : 1);
   f.yaw += clamp(angleDiff(inp.yaw, f.yaw), -rate * dt, rate * dt);
 
-  const base = f.kind === "hound" ? 4.4 : f.kind === "bell" ? 2 : 3.7;
-  let speed = base * f.stats.speed * load * (1 - f.fatigue * 0.35) * (legs === 0 ? 0.08 : legs);
-  if (inp.guard) speed *= 0.65;
-  if (inp.attack) speed *= 0.82;
-  if (inWater(world, f.pos)) speed *= 0.65;
+  // Deliberate walk, not a jog: ~2.9 m/s unladen, ~2.1 m/s in full plate.
+  const base = f.kind === "hound" ? 3.8 : f.kind === "bell" ? 1.6 : 2.9;
+  let speed = base * f.stats.speed * load * (1 - f.fatigue * 0.45) * (legs === 0 ? 0.08 : legs);
+  if (inp.guard) speed *= 0.55;
+  if (inp.attack) speed *= 0.62;
+  if (inWater(world, f.pos)) speed *= 0.6;
   let mx = inp.mx;
   let mz = inp.mz;
   const m = Math.hypot(mx, mz);
@@ -628,31 +633,41 @@ function moveFighter(world: World, f: Fighter, dt: number) {
     mx /= m;
     mz /= m;
   }
-  if (mz < 0) mz *= 0.75;
+  if (mz < 0) mz *= 0.7;
   const want = rotY(v(mx * speed, 0, mz * speed), f.yaw);
-  const accel = (8.4 * load / (1 + weaponMass * 0.065)) * (f.buffs.charge > 0 ? 0.1 : 1);
+  // Acceleration is the weight you feel in your legs: ~1 s to reach full
+  // pace in plate, and stopping slides a little instead of halting dead.
+  const accel = (3.2 * load / (1 + weaponMass * 0.08)) * (f.buffs.charge > 0 ? 0.1 : 1);
   const dv = sub(want, f.vel);
   const dl = Math.hypot(dv.x, dv.z);
-  const step = Math.min(dl, accel * dt);
-  if (dl > 1e-5) f.vel = add(f.vel, v((dv.x / dl) * step, 0, (dv.z / dl) * step));
+  const braking = dl > 1e-5 && dot(want, f.vel) < Math.hypot(want.x, want.z) * Math.hypot(f.vel.x, f.vel.z) * 0.5;
+  const step = Math.min(dl, (braking ? accel * 1.5 : accel) * dt);
+  if (dl > 1e-5) {
+    const before = { ...f.vel };
+    f.vel = add(f.vel, v((dv.x / dl) * step, 0, (dv.z / dl) * step));
+    // The torso leans into acceleration and overshoots on a sudden stop.
+    f.leanVel = add(f.leanVel, mul(sub(f.vel, before), 0.55));
+  }
 
-  if (inp.dash && !f.prevDash && legs > 0.3 && f.fatigue < 0.92) {
+  if (inp.dash && !f.prevDash && legs > 0.3 && f.fatigue < 0.75 && (f.buffs.dashT ?? 0) <= 0) {
     const dir = m > 0.1 ? norm(want) : rotY(v(0, 0, -1), f.yaw);
-    f.vel = add(f.vel, mul(dir, 5.5 * f.stats.dash * legs * load));
-    f.fatigue = clamp(f.fatigue + (f.flags.has("shadowstep") ? 0.025 : 0.09) * f.stats.fatigue / load, 0, 1);
+    f.vel = add(f.vel, mul(dir, 3.8 * f.stats.dash * legs * load));
+    f.fatigue = clamp(f.fatigue + (f.flags.has("shadowstep") ? 0.04 : 0.14) * f.stats.fatigue / load, 0, 1);
+    f.buffs.dashT = 0.9;
     f.noise = 1;
   }
+  if ((f.buffs.dashT ?? 0) > 0) f.buffs.dashT -= dt;
   f.prevDash = inp.dash;
 
   if (inp.kick && !f.prevKick && f.kickT <= 0 && legs > 0.45 && f.kind === "hero") {
-    f.kickT = 0.45;
-    f.fatigue = clamp(f.fatigue + 0.05, 0, 1);
+    f.kickT = 0.55;
+    f.fatigue = clamp(f.fatigue + 0.07, 0, 1);
   }
   f.prevKick = inp.kick;
   if (f.kickT > 0) {
     const before = f.kickT;
     f.kickT -= dt;
-    if (before > 0.24 && f.kickT <= 0.24) resolveKick(world, f);
+    if (before > 0.28 && f.kickT <= 0.28) resolveKick(world, f);
   }
 
   f.pos = add(f.pos, mul(add(f.vel, mul(f.leanVel, 0.45)), dt));
@@ -755,9 +770,9 @@ function physiology(world: World, f: Fighter, dt: number) {
   const maxC = clamp(1 - f.injuries.head.trauma * 0.35 - (1 - f.blood) * 1.1, 0, 1);
   f.consciousness = f.consciousness < maxC ? Math.min(maxC, f.consciousness + dt * 0.07) : maxC;
 
-  const resting = !f.input.attack && Math.hypot(f.vel.x, f.vel.z) < 1;
+  const resting = !f.input.attack && Math.hypot(f.vel.x, f.vel.z) < 0.6;
   const wounds = 1 - clamp(f.injuries.torso.trauma * 0.3, 0, 0.6);
-  if (!f.input.attack) f.fatigue = clamp(f.fatigue - (resting ? 0.075 : 0.035) * f.stats.recovery * wounds * dt, 0, 1);
+  if (!f.input.attack) f.fatigue = clamp(f.fatigue - (resting ? 0.08 : 0.05) * f.stats.recovery * wounds * dt, 0, 1);
   checkDeath(world, f);
 
   if (f.ragdoll > 0 && f.alive) {
@@ -775,7 +790,7 @@ function physiology(world: World, f: Fighter, dt: number) {
   // balance: inverted pendulum the legs try to keep upright
   if (f.ragdoll <= 0 && f.alive) {
     const bal = f.stats.balance * Math.max(0.2, legHealth(f)) * (1 - f.fatigue * 0.45) * (f.buffs.root > 0 ? 3 : 1);
-    f.leanVel = add(f.leanVel, mul(add(mul(f.lean, -34 * bal), mul(f.leanVel, -7.5)), dt));
+    f.leanVel = add(f.leanVel, mul(add(mul(f.lean, -27 * bal), mul(f.leanVel, -6.4)), dt));
     f.lean = add(f.lean, mul(f.leanVel, dt));
     if (Math.hypot(f.lean.x, f.lean.z) > 0.46 && f.kind !== "bell" && f.kind !== "hound") {
       knockDown(f, 1.5, mul(f.leanVel, 1.2));
@@ -1056,7 +1071,7 @@ export function step(world: World, playerInput: Input, autoPlay = false) {
       if (!f.alive) continue;
       moveFighter(world, f, dt);
       if (f.input.thrust && !f.prevThrust && f.thrustT <= 0 && hasWeapon(f)) {
-        f.thrustT = 0.5;
+        f.thrustT = 0.62;
         f.fatigue = clamp(f.fatigue + 0.02 * weaponDef(f).mass * f.stats.fatigue, 0, 1);
       }
       f.prevThrust = f.input.thrust;
@@ -1064,7 +1079,7 @@ export function step(world: World, playerInput: Input, autoPlay = false) {
         const before = f.thrustT;
         f.thrustT -= bodyDt;
         // the legs drive the body into the thrust
-        if (f.kind !== "hound" && before > 0.33 && f.thrustT <= 0.33 && f.ragdoll <= 0) f.vel = add(f.vel, mul(rotY(v(0, 0, 1), f.yaw), 2.6 * legHealth(f)));
+        if (f.kind !== "hound" && before > 0.41 && f.thrustT <= 0.41 && f.ragdoll <= 0) f.vel = add(f.vel, mul(rotY(v(0, 0, 1), f.yaw), 2.2 * legHealth(f)));
       }
       if (f.ragdoll <= 0 && armHealth(f, "rArm") > 0) updateWeapon(f, bodyDt);
       if (f.weapon.stuck) updateStuck(world, f, bodyDt, f.id === world.controlledId ? world.aimWork : world.rand() * 0.7);
