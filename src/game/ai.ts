@@ -1,8 +1,8 @@
 import { add, angleDiff, clamp, flatDist, len, mul, rotY, v, type V3 } from "./math";
-import { emptyInput, hasWeapon, weaponDef, weaponLength, type Fighter } from "./fighter";
+import { emptyInput, hasWeapon, weaponDef, weaponHeft, weaponLength, type Fighter } from "./fighter";
 import { HEROES, TREE, WEAPONS, canAllocate } from "./data";
 import { applyHit } from "./combat";
-import { RESPEC_COST, abilityReady, allocate, buy, collideWalls, interact, nearForge, swapWeapon, useAbility, type World } from "./world";
+import { RESPEC_COST, abilityReady, allocate, buy, collideWalls, interact, nearForge, swapWeapon, castAbility, type World } from "./world";
 
 export interface Brain {
   role: "bot" | "monster" | "double" | "dummy";
@@ -71,22 +71,31 @@ function fight(world: World, f: Fighter, brain: Brain, foe: Fighter, skill: numb
   if (foe.ragdoll > 0 && d > 1.1) inp.mz = 1;
 
   // defend against an incoming swing, with a human-like reaction delay
-  const threatened = foe.input.attack && d < weaponLength(foe) + 1.4 && len(foe.weapon.omega) > 3;
+  // React to the strike itself (blade already moving fast), not to the
+  // wind-up pose — otherwise every telegraphed swing is parried forever.
+  // The reaction roll also fails sometimes, scaled by skill and fatigue.
+  const threatened = foe.input.attack && d < weaponLength(foe) + 1.4 && len(foe.weapon.omega) > 4.2;
   brain.seenAttack = threatened ? brain.seenAttack + dt : 0;
-  if (brain.seenAttack > 0.42 - skill * 0.3 && brain.phase !== 2 && skill > 0.2) {
-    inp.stance = "hang";
-    inp.guard = true;
-    inp.attack = false;
-    inp.aimX = clamp(-foe.weapon.dir.x * 1.2, -1, 1);
-    inp.aimY = clamp(foe.weapon.hand.y - 1.2 + foe.weapon.dir.y * 0.5, -0.8, 0.9);
-    return;
+  if (brain.seenAttack > 0.42 - skill * 0.25 && brain.phase !== 2 && skill > 0.2 && f.fatigue < 0.85) {
+    if (world.rand() < 0.25 + skill * 0.35) {
+      inp.stance = "hang";
+      inp.guard = true;
+      inp.attack = false;
+      inp.aimX = clamp(-foe.weapon.dir.x * 1.2, -1, 1);
+      inp.aimY = clamp(foe.weapon.hand.y - 1.2 + foe.weapon.dir.y * 0.5, -0.8, 0.9);
+      return;
+    }
+    brain.seenAttack = -0.35; // misread the swing; a retry comes too late to matter
   }
 
   if (brain.timer <= 0) {
     if (brain.phase === 0 || brain.phase === 3) {
       if (d < reach + 0.7 && facing) {
         brain.phase = 1;
-        brain.timer = 0.5 - skill * 0.2 + world.rand() * 0.2;
+        // Wind-up lasts as long as the weapon needs to come around: a
+        // dagger bot commits fast, a halberd bot telegraphs.
+        const heft = def ? weaponHeft(def) : 0.3;
+        brain.timer = 0.42 - skill * 0.12 + heft * 0.55 + world.rand() * 0.15;
         brain.side = world.rand() < 0.5 ? -1 : 1;
         brain.stuckT = world.rand(); // attack variant
       } else {
@@ -95,10 +104,11 @@ function fight(world: World, f: Fighter, brain: Brain, foe: Fighter, skill: numb
       }
     } else if (brain.phase === 1) {
       brain.phase = 2;
-      brain.timer = 0.5;
+      brain.timer = 0.45 + (def ? weaponHeft(def) : 0.3) * 0.35;
     } else {
       brain.phase = 3;
-      brain.timer = 0.35 + (1 - skill) * 0.9 + f.fatigue * 1.5 + world.rand() * 0.4;
+      const heft = def ? weaponHeft(def) : 0.3;
+      brain.timer = 0.3 + (1 - skill) * 0.7 + f.fatigue * 1.7 + heft * 0.4 + world.rand() * 0.35;
     }
   }
 
@@ -195,11 +205,11 @@ export function botThink(world: World, f: Fighter, brain: Brain, dt: number) {
     fight(world, f, brain, foe, skill, dt);
     if (d > 5 && collideWalls(world, v((f.pos.x + foe.pos.x) / 2, 0, (f.pos.z + foe.pos.z) / 2), 0.2)) travel(world, f, brain, foe.pos, 2);
     if (world.rand() < dt * (0.25 + skill * 0.4) && skill > 0.2) {
-      if (f.heroId === "knight" && d < 4) useAbility(world, f, d > 2.2 ? 1 : 0);
-      if (f.heroId === "pyro") useAbility(world, f, d > 3.5 && d < 9 ? 1 : 0);
-      if (f.heroId === "hunter" && d > 3) useAbility(world, f, d < 5 ? 0 : 1);
+      if (f.heroId === "knight" && d < 4) castAbility(world, f, d > 2.2 ? 1 : 0);
+      if (f.heroId === "pyro") castAbility(world, f, d > 3.5 && d < 9 ? 1 : 0);
+      if (f.heroId === "hunter" && d > 3) castAbility(world, f, d < 5 ? 0 : 1);
       if (f.heroId === "witness" && d < 6 && !world.fighters.some((o) => o.isDouble && o.ownerId === f.id) && abilityReady(f, 0)) {
-        useAbility(world, f, 0);
+        castAbility(world, f, 0);
         const double = world.fighters.find((o) => o.isDouble && o.ownerId === f.id);
         if (double) double.buffs.command = 1;
       }
@@ -280,10 +290,10 @@ export function monsterThink(world: World, f: Fighter, brain: Brain, dt: number)
     else if (brain.timer > 0.6) f.input.mz = -0.5;
     if (brain.timer <= 0 && d < 2.1 && f.ragdoll <= 0) {
       brain.timer = 1.7;
-      f.thrustT = 0.5;
+      f.thrustT = 0.62;
       brain.phase = 1;
     }
-    if (brain.phase === 1 && f.thrustT < 0.25) {
+    if (brain.phase === 1 && f.thrustT < 0.3) {
       brain.phase = 0;
       if (flatDist(f.pos, foe.pos) < 1.9) bite(world, f, foe);
     }

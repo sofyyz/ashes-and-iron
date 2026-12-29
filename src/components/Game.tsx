@@ -8,7 +8,7 @@ import { ARMOR, HEROES, WEAPONS } from "@/game/data";
 import { GRIP_NAMES, STANCES, STANCE_NAMES, emptyInput, hasWeapon, type Fighter, type Grip, type Stance } from "@/game/fighter";
 import { Renderer } from "@/game/render";
 import {
-  DT, createWorld, getFighter, interact, step, swapWeapon, switchBody, throwWeapon, useAbility,
+  DT, createWorld, getFighter, interact, step, swapWeapon, switchBody, throwWeapon, castAbility,
   type MatchConfig, type Mode, type World,
 } from "@/game/world";
 import { CONTROLS } from "@/lib/controls";
@@ -98,7 +98,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
   const panelRef = useRef<Panel>("help");
   const [panel, setPanelState] = useState<Panel>("help");
   const [hud, setHud] = useState<Hud | null>(null);
-  const [world, setWorld] = useState<World | null>(null);
+  const [world] = useState<World>(() => createWorld(config));
   const [saved, setSaved] = useState("");
   const [muted, setMuted] = useState(false);
   const audioRef = useRef<Audio | null>(null);
@@ -122,9 +122,8 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
 
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const w = createWorld(config);
+    const w = world;
     worldRef.current = w;
-    setWorld(w);
     const renderer = new Renderer(canvas, w);
     const audio = new Audio();
     audioRef.current = audio;
@@ -137,7 +136,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
     // It returns to the selected guard after releasing LMB/RMB so every new action starts centred.
     let aimX = 0;
     let aimY = 0;
-    let weaponSensitivity = 0.0072;
+    let weaponSensitivity = 0.0056;
     let mouseCaptured = false;
     let lastClientX = 0;
     let lastClientY = 0;
@@ -202,7 +201,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
       if (e.code === "KeyX") swapWeapon(w, me);
       if (e.code === "KeyT") throwWeapon(w, me);
       const ability = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
-      if (ability >= 0) useAbility(w, me, ability);
+      if (ability >= 0) castAbility(w, me, ability);
     };
     const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
     const onDown = (e: MouseEvent) => {
@@ -452,7 +451,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
       renderer.dispose();
       audio.dispose();
     };
-  }, [config, setPanel]);
+  }, [config, setPanel, world]);
 
   const h = hud;
   const bloodLoss = h ? Math.min(0.9, Math.max(h.hurt * 0.8, (1 - h.blood) * 1.9)) : 0;
