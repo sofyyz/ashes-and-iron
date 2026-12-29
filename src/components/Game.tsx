@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Audio } from "@/game/audio";
 import { ARMOR, HEROES, WEAPONS } from "@/game/data";
 import { GRIP_NAMES, STANCES, STANCE_NAMES, emptyInput, hasWeapon, type Fighter, type Grip, type Stance } from "@/game/fighter";
-import { Renderer } from "@/game/render";
+type RendererInstance = InstanceType<(typeof import("@/game/render"))["Renderer"]>;
 import {
   DT, createWorld, getFighter, interact, step, swapWeapon, switchBody, throwWeapon, castAbility,
   type MatchConfig, type Mode, type World,
@@ -100,6 +100,8 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
   const [hud, setHud] = useState<Hud | null>(null);
   const [world] = useState<World>(() => createWorld(config));
   const [saved, setSaved] = useState("");
+  const [booted, setBooted] = useState(false);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const audioRef = useRef<Audio | null>(null);
 
@@ -124,7 +126,12 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
     const canvas = canvasRef.current!;
     const w = world;
     worldRef.current = w;
-    const renderer = new Renderer(canvas, w);
+    // The renderer (Babylon) is imported lazily below: the match screen and
+    // its help modal are fully interactive while the 3D scene loads, and a
+    // WebGL/import failure surfaces as a recoverable error overlay instead
+    // of an endless loading text.
+    let renderer: RendererInstance | null = null;
+    let cancelled = false;
     const audio = new Audio();
     audioRef.current = audio;
 
@@ -136,7 +143,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
     // It returns to the selected guard after releasing LMB/RMB so every new action starts centred.
     let aimX = 0;
     let aimY = 0;
-    let weaponSensitivity = 0.0056;
+    let weaponSensitivity = 0.0050;
     let mouseCaptured = false;
     let lastClientX = 0;
     let lastClientY = 0;
@@ -188,8 +195,8 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
       if (e.code === "KeyR") kick = true;
       if (e.code === "Space") dash = true;
       if (e.code === "KeyC") toggleLock();
-      if (e.code === "BracketLeft") weaponSensitivity = clamp(weaponSensitivity - 0.0005, 0.004, 0.011);
-      if (e.code === "BracketRight") weaponSensitivity = clamp(weaponSensitivity + 0.0005, 0.004, 0.011);
+      if (e.code === "BracketLeft") weaponSensitivity = clamp(weaponSensitivity - 0.0005, 0.0035, 0.010);
+      if (e.code === "BracketRight") weaponSensitivity = clamp(weaponSensitivity + 0.0005, 0.0035, 0.010);
       if (e.code === "KeyQ") stance = STANCES[(STANCES.indexOf(stance) + 3) % 4];
       if (e.code === "KeyE") stance = STANCES[(STANCES.indexOf(stance) + 1) % 4];
       if (e.code === "Tab") {
@@ -293,7 +300,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
       mouseCaptured = false;
       aimX = aimY = 0;
     };
-    const onResize = () => renderer.resize();
+    const onResize = () => renderer?.resize();
 
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
@@ -310,7 +317,16 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
     let acc = 0;
     let hudT = 0;
 
-    renderer.engine.runRenderLoop(() => {
+    const boot = async () => {
+      try {
+        const mod = await import("@/game/render");
+        if (cancelled) return;
+        renderer = new mod.Renderer(canvas, w);
+        last = performance.now();
+        setBooted(true);
+        renderer.engine.runRenderLoop(() => {
+      const r = renderer;
+      if (!r) return;
       const now = performance.now();
       const frame = Math.min(0.08, (now - last) / 1000);
       last = now;
@@ -323,14 +339,14 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
       }
       // Target lock is informational/target selection only. It must never rotate the camera
       // behind the player's back or hijack mouse input during a committed sword action.
-      if (keys.has("KeyZ")) renderer.camDistance = clamp(renderer.camDistance - frame * 2.2, 2.15, 5.8);
-      if (keys.has("KeyV")) renderer.camDistance = clamp(renderer.camDistance + frame * 2.2, 2.15, 5.8);
+      if (keys.has("KeyZ")) r.camDistance = clamp(r.camDistance - frame * 2.2, 2.15, 5.8);
+      if (keys.has("KeyV")) r.camDistance = clamp(r.camDistance + frame * 2.2, 2.15, 5.8);
 
       if (!paused) {
         // Re-centre the weapon hand towards its selected guard after every action.
         // This removes the old persistent side-bias that made the next swing start crooked.
         if (!attack && !guard) {
-          const recenter = 1 - Math.exp(-frame * 5.4);
+          const recenter = 1 - Math.exp(-frame * 2.8);
           aimX += (0 - aimX) * recenter;
           aimY += (0 - aimY) * recenter;
           if (Math.abs(aimX) < 0.004) aimX = 0;
@@ -357,7 +373,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
         for (const fx of w.fx) audio.play(fx.type, 1 / (1 + Math.hypot(fx.pos.x - listener.x, fx.pos.z - listener.z) / (fx.type === "bell" ? 30 : 5)));
         audio.body(frame, me.fatigue, me.blood);
       }
-      renderer.render(paused ? 0 : frame, yaw, pitch, lock);
+      r.render(paused ? 0 : frame, yaw, pitch, lock);
 
       hudT -= frame;
       if (hudT <= 0) {
@@ -433,10 +449,16 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
             .catch(() => setSaved("Матч завершён, но соединение с летописью недоступно."));
         }
       }
-    });
+        });
+      } catch (e) {
+        if (!cancelled) setBootError(e instanceof Error ? e.message : String(e));
+      }
+    };
+    void boot();
 
     return () => {
-      renderer.engine.stopRenderLoop();
+      cancelled = true;
+      renderer?.engine.stopRenderLoop();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
       canvas.removeEventListener("mousedown", onDown);
@@ -448,7 +470,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("resize", onResize);
       if (document.pointerLockElement) document.exitPointerLock();
-      renderer.dispose();
+      renderer?.dispose();
       audio.dispose();
     };
   }, [config, setPanel, world]);
@@ -461,6 +483,25 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
   return (
     <div className="fixed inset-0 overflow-hidden bg-black text-stone-200 select-none">
       <canvas ref={canvasRef} className="h-full w-full outline-none" style={{ filter: haze > 0.05 ? `blur(${haze * 4}px) saturate(${1 - haze * 0.8})` : undefined }} />
+      {!booted && !bootError && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center">
+          <p className="font-serif text-2xl text-amber-100">Разжигаем горн…</p>
+          <p className="max-w-md text-xs leading-5 text-stone-400">Загружаем 3D-сцену. На слабом соединении первый запуск может занять до минуты — экран выбора боя уже готов, дело только за кузницей.</p>
+        </div>
+      )}
+      {bootError && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/85 p-4">
+          <div className="max-w-md text-center">
+            <p className="font-serif text-3xl text-red-300">Горн не разгорелся</p>
+            <p className="mt-2 text-sm text-stone-300">Не удалось запустить 3D-сцену: {bootError}</p>
+            <p className="mt-1 text-xs leading-5 text-stone-500">Чаще всего браузеру недоступен WebGL. Включите аппаратное ускорение в настройках браузера и попробуйте снова.</p>
+            <div className="mt-4 flex justify-center gap-3">
+              <button onClick={() => window.location.reload()} className="rounded bg-amber-700 px-5 py-2 text-amber-50 hover:bg-amber-600">Попробовать снова</button>
+              <button onClick={onExit} className="rounded border border-stone-600 px-5 py-2 text-stone-200 hover:border-amber-400">В лагерь</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="pointer-events-none absolute inset-0" style={{ boxShadow: `inset 0 0 ${120 + bloodLoss * 220}px ${20 + bloodLoss * 90}px rgba(${bloodLoss > 0.05 ? "110,0,0" : "0,0,0"},${0.55 + bloodLoss * 0.4})` }} />
 
       {h && (
@@ -569,7 +610,7 @@ function Arena({ config, onExit }: { config: MatchConfig; onExit: () => void }) 
       {panel === "help" && (
         <Modal title="Как сражаться" onClose={resume}>
           <p className="mb-3 text-sm text-amber-100">
-            Здесь нет готовых ударов. <b>Зажмите ЛКМ и проведите мышью по дуге — клинок следует за рукой с инерцией.</b> Горизонтальный жест ведёт рукоять через корпус и создаёт боковой рез; вертикальный жест меняет высоту линии для верхних и нижних ударов. Начинайте жест из центра, не кликайте повторно во время одного замаха. Отпустите ЛКМ: цель оружия сразу возвращается в выбранную стойку, а сам клинок физически восстанавливается с инерцией. Удерживайте ПКМ и ведите оружие в линию атаки для блока и парирования. Без нажатых кнопок мышь управляет камерой. Захват цели (C) не вращает камеру. Чувствительность оружия: [ / ].
+            Здесь нет готовых ударов. <b>Зажмите ЛКМ и проведите мышью по дуге — клинок следует за рукой с инерцией.</b> Тяжёлому оружию нужно время: сначала отведите клинок в сторону замаха и только потом ведите через цель — прямой взмах из стойки слабее и короче. Алебарда и секира разгоняются почти секунду и не останавливаются по команде; кинжал и короткий меч слушаются мгновенно, но бьют слабее. Горизонтальный жест ведёт рукоять через корпус и создаёт боковой рез; вертикальный жест меняет высоту линии для верхних и нижних ударов. Начинайте жест из центра, не кликайте повторно во время одного замаха. Отпустите ЛКМ: клинок дорисовывает дугу замаха до конца и возвращается в стойку, не телепортируясь, — встречный рывок в этот момент только мешает. Удерживайте ПКМ и ведите оружие в линию атаки для блока и парирования. Без нажатых кнопок мышь управляет камерой. Захват цели (C) не вращает камеру. Чувствительность оружия: [ / ].
           </p>
           <div className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
             {CONTROLS.map(([k, d]) => (

@@ -405,16 +405,16 @@ def create_character(style):
     glb=GLB()
     # materials
     def uri(path): return path
-    steel=glb.material('Weathered steel plate','../materials/weathered_steel_basecolor.jpg','../materials/weathered_steel_normal.webp','../materials/weathered_steel_orm.webp',metallic=.82,roughness=.63)
-    bronze=glb.material('Aged bronze','../materials/weathered_steel_basecolor.jpg','../materials/weathered_steel_normal.webp','../materials/weathered_steel_orm.webp',color=(.56,.36,.16,1),metallic=.74,roughness=.52)
+    steel=glb.material('Weathered steel plate','/assets/materials/weathered_steel_basecolor.jpg','/assets/materials/weathered_steel_normal.webp','/assets/materials/weathered_steel_orm.webp',metallic=.82,roughness=.63)
+    bronze=glb.material('Aged bronze','/assets/materials/weathered_steel_basecolor.jpg','/assets/materials/weathered_steel_normal.webp','/assets/materials/weathered_steel_orm.webp',color=(.56,.36,.16,1),metallic=.74,roughness=.52)
     skin_base='undead_skin' if style in ('hollow','graveknight') else 'skin'
-    skin=glb.material('Anatomical skin',f'../materials/character/{skin_base}_basecolor.webp',f'../materials/character/{skin_base}_normal.webp',f'../materials/character/{skin_base}_orm.webp',metallic=0,roughness=.88)
+    skin=glb.material('Anatomical skin',f'/assets/materials/character/{skin_base}_basecolor.webp',f'/assets/materials/character/{skin_base}_normal.webp',f'/assets/materials/character/{skin_base}_orm.webp',metallic=0,roughness=.88)
     clothname='charcoal_cloth' if style in ('witness','hollow','graveknight') else 'oxblood_cloth'
-    cloth=glb.material('Heavy woven cloth',f'../materials/character/{clothname}_basecolor.webp',f'../materials/character/{clothname}_normal.webp',f'../materials/character/{clothname}_orm.webp',metallic=0,roughness=.94,double=True)
-    leather=glb.material('Dark worn leather','../materials/character/dark_leather_basecolor.webp','../materials/character/dark_leather_normal.webp','../materials/character/dark_leather_orm.webp',metallic=0,roughness=.82)
-    mail=glb.material('Riveted chainmail','../materials/character/chainmail_basecolor.png','../materials/character/chainmail_normal.webp','../materials/character/chainmail_orm.webp',metallic=.72,roughness=.62)
-    dark=glb.material('Blackened metal','../materials/weathered_steel_basecolor.jpg','../materials/weathered_steel_normal.webp','../materials/weathered_steel_orm.webp',color=(.28,.31,.32,1),metallic=.78,roughness=.72)
-    glow=glb.material('Runic ember','../materials/weathered_steel_basecolor.jpg','../materials/weathered_steel_normal.webp','../materials/weathered_steel_orm.webp',color=(.42,.12,.04,1),metallic=.45,roughness=.28,emissive=(.12,.025,.004))
+    cloth=glb.material('Heavy woven cloth',f'/assets/materials/character/{clothname}_basecolor.webp',f'/assets/materials/character/{clothname}_normal.webp',f'/assets/materials/character/{clothname}_orm.webp',metallic=0,roughness=.94,double=True)
+    leather=glb.material('Dark worn leather','/assets/materials/character/dark_leather_basecolor.webp','/assets/materials/character/dark_leather_normal.webp','/assets/materials/character/dark_leather_orm.webp',metallic=0,roughness=.82)
+    mail=glb.material('Riveted chainmail','/assets/materials/character/chainmail_basecolor.png','/assets/materials/character/chainmail_normal.webp','/assets/materials/character/chainmail_orm.webp',metallic=.72,roughness=.62)
+    dark=glb.material('Blackened metal','/assets/materials/weathered_steel_basecolor.jpg','/assets/materials/weathered_steel_normal.webp','/assets/materials/weathered_steel_orm.webp',color=(.28,.31,.32,1),metallic=.78,roughness=.72)
+    glow=glb.material('Runic ember','/assets/materials/weathered_steel_basecolor.jpg','/assets/materials/weathered_steel_normal.webp','/assets/materials/weathered_steel_orm.webp',color=(.42,.12,.04,1),metallic=.45,roughness=.28,emissive=(.12,.025,.004))
 
     # nodes: scene wrapper, mesh transforms, skeleton root then 35 direct joints
     # Keep all joints at the same skeleton root to make runtime physics pose updates unambiguous.

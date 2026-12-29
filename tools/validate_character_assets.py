@@ -57,7 +57,7 @@ for path in sorted(ASSET.glob('*.glb')):
     for image in doc.get('images',[]):
         uri=image.get('uri','')
         if uri.startswith('data:'): continue
-        resolved=(path.parent/uri).resolve()
+        resolved=(ROOT/'public'/uri.lstrip('/')) if uri.startswith('/') else (path.parent/uri).resolve()
         if not resolved.exists(): errors.append(f'{path.name}: missing texture {uri}')
     scene=trimesh.load(path,force='scene',process=False)
     if not scene.geometry: errors.append(f'{path.name}: no geometry')

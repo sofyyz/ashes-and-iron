@@ -221,6 +221,20 @@ export function weaponHeft(def: WeaponDef, grip: Grip = "normal"): number {
   return clamp(weaponInertia(def, grip) / 2.6, 0, 1);
 }
 
+/**
+ * Full duration of a thrust action for this fighter. A thrust is mostly a
+ * hand-and-body extension, but a long, head-heavy haft cannot be punched
+ * out and recovered at dagger speed: duration grows with the square root
+ * of inertia (≈0.34 s rondel … ≈0.51 s spear … ≈0.59 s halberd, capped
+ * for the bell). The hound's lunge keeps its own fixed profile.
+ */
+export function thrustDuration(f: Fighter): number {
+  if (f.kind === "hound") return 0.62;
+  const def = hasWeapon(f) ? weaponDef(f) : WEAPONS.dagger;
+  const grip = def.halfGrip ? f.input.grip : "normal";
+  return clamp(0.3 + Math.sqrt(weaponInertia(def, grip, f.weapon.broken)) * 0.16, 0.34, 0.72);
+}
+
 export function weaponLength(f: Fighter) {
   if (!hasWeapon(f)) return 0.08;
   const d = weaponDef(f);
@@ -289,7 +303,7 @@ export function poseTargets(f: Fighter): V3[] {
   const footL = v(-0.16 + sinL * stride * lr, 0.06 + Math.max(0, Math.cos(g)) * stride * 0.4, 0.12 + sinL * stride * lf);
   const footR = v(0.16 + sinR * stride * lr, 0.06 + Math.max(0, Math.cos(g + Math.PI)) * stride * 0.4, -0.12 + sinR * stride * lf);
   if (f.kickT > 0) {
-    const k = Math.sin((1 - f.kickT / 0.45) * Math.PI);
+    const k = Math.sin((1 - f.kickT / (f.buffs.kickDur ?? 0.55)) * Math.PI);
     footR.z += k * 0.85;
     footR.y += k * 0.75;
   }
@@ -488,12 +502,13 @@ function weaponTarget(f: Fighter): { hand: V3; dir: V3 } {
     const shoulder = v(0.22, 1.43, 0);
     const delta = sub(hand, shoulder);
     const distance = len(delta);
-    return distance > 0.59 ? add(shoulder, mul(delta, 0.59 / distance)) : hand;
+    return distance > 0.63 ? add(shoulder, mul(delta, 0.63 / distance)) : hand;
   };
 
   if (f.thrustT > 0) {
-    const t = 1 - f.thrustT / 0.62;
-    const ext = t < 0.34 ? -0.22 : Math.sin(Math.min(1, (t - 0.34) / 0.5) * Math.PI * 0.6) * 0.62;
+    const t = 1 - f.thrustT / thrustDuration(f);
+    const extAmp = 0.62 * clamp((WEAPONS[f.weapon.id]?.length ?? 0.8) * 0.55, 0.5, 1.05);
+    const ext = t < 0.34 ? -0.22 : Math.sin(Math.min(1, (t - 0.34) / 0.5) * Math.PI * 0.6) * extAmp;
     const dir = norm(v(ax * 0.24, ay * 0.3, 1));
     return {
       hand: reachableHand(v(0.12 + ax * 0.12, 1.19 + ay * 0.12, 0.28 + ext)),
@@ -501,39 +516,49 @@ function weaponTarget(f: Fighter): { hand: V3; dir: V3 } {
     };
   }
 
+  // Blade direction by *rotation*, not by nudging a forward-pointing vector:
+  // the gesture swings the point through a real arc around the hand (yaw
+  // around the vertical, pitch around the lateral axis). A committed cut
+  // therefore sweeps well over a hundred degrees from wind-up to
+  // follow-through instead of sliding a forward-pointing blade sideways —
+  // that arc, driven by the hand travelling across the body, is the fencing
+  // feel. Short weapons rotate mostly at the wrist; long hafts rotate less
+  // per unit of gesture because their arc comes from the whole arm and body.
+  const wDef = WEAPONS[f.weapon.id] ?? WEAPONS.dagger;
+  const heftW = weaponHeft(wDef);
+  const yawAmp = clamp(1.3 - heftW * 0.5, 0.85, 1.3);
+  const pitchAmp = clamp(1.05 - heftW * 0.3, 0.7, 1.05);
+  const sweptDir = (scaleYaw: number, scalePitch: number): V3 => {
+    const pt = -ay * scalePitch * pitchAmp;
+    const cp = Math.cos(pt), sp = Math.sin(pt);
+    const pitched = v(restDir.x, restDir.y * cp - restDir.z * sp, restDir.y * sp + restDir.z * cp);
+    return norm(rotY(pitched, ax * scaleYaw * yawAmp));
+  };
+  const handScale = clamp(wDef.length * 0.85, 0.38, 1);
+  const sweptHand = (scale: number): V3 => reachableHand(v(
+    restHand.x + ax * 0.5 * handScale * gripReach * scale,
+    restHand.y + ay * 0.42 * (0.55 + 0.45 * handScale) * scale,
+    restHand.z + (Math.abs(ax) * 0.05 + Math.max(0, ay) * 0.04) * scale,
+  ));
+
   if (guard) {
-    // A guard gesture steers the blade through a broad eight-line defensive window.
-    // The weapon remains close to the body; it does not teleport to an abstract shield point.
+    // A guard steers the blade through a narrower defensive window; the
+    // weapon stays close to the body on a stable, braced line.
     return {
-      hand: reachableHand(v(restHand.x + ax * 0.23, restHand.y + ay * 0.25, restHand.z + 0.06)),
-      dir: norm(v(restDir.x + ax * 0.62, restDir.y + ay * 0.68, restDir.z + 0.1)),
+      hand: reachableHand(v(restHand.x + ax * 0.23 * handScale, restHand.y + ay * 0.25, restHand.z + 0.06)),
+      dir: sweptDir(0.55, 0.62),
     };
   }
 
   if (attack) {
-    // Mouse motion moves the hilt across and up/down through the real reach of the arms.
-    // A horizontal drag therefore sweeps the blade across the opponent instead of merely
-    // turning the sword sideways. Vertical motion selects descending and rising cut lines.
-    // The attack is a continuous target for the inertial weapon solver, not a canned swing.
-    const hand = reachableHand(v(
-      restHand.x + ax * 0.43 * gripReach,
-      restHand.y + ay * 0.37,
-      restHand.z + Math.abs(ax) * 0.045 + Math.max(0, ay) * 0.04,
-    ));
-    const dir = norm(v(
-      restDir.x + ax * 0.46,
-      restDir.y + ay * 0.68,
-      restDir.z + 0.08,
-    ));
-    return { hand, dir };
+    return { hand: sweptHand(1), dir: sweptDir(1, 1) };
   }
 
-  // Resting guard. Tiny input offsets are allowed for fine blade placement, but the Game
-  // controller recentres the gesture on release so a new action always starts predictable.
-  return {
-    hand: reachableHand(v(restHand.x + ax * 0.07, restHand.y + ay * 0.07, restHand.z)),
-    dir: norm(v(restDir.x + ax * 0.28, restDir.y + ay * 0.28, restDir.z)),
-  };
+  // Resting guard uses the same swept mapping at 0.9 scale. Idle aim is ~0,
+  // so the weapon sits in the selected guard; on release the decaying aim
+  // glides the target back through the follow-through arc instead of
+  // snapping it to a different formula — the blade finishes its swing.
+  return { hand: sweptHand(0.9), dir: sweptDir(0.9, 0.9) };
 }
 
 export function updateWeapon(f: Fighter, dt: number) {
@@ -544,51 +569,91 @@ export function updateWeapon(f: Fighter, dt: number) {
   const twoH = def.twoHanded && !f.shield && armHealth(f, "lArm") > 0.2;
   const rArm = armHealth(f, "rArm");
   const last = f.buffs.lastbreath ?? 0;
-  // Fatigue bites hard: at full exhaustion the hands keep only ~55% of
+  // Fatigue bites hard: at full exhaustion the hands keep only ~45% of
   // their torque, so a tired fighter cannot flick a heavy blade around.
-  const control = stats.control * stats.strength * rArm * (1 - f.fatigue * 0.45) * (0.35 + f.consciousness * 0.65) * (1 + last);
+  const control = stats.control * stats.strength * rArm * (1 - f.fatigue * 0.55) * (0.35 + f.consciousness * 0.65) * (1 + last);
   const grip = def.halfGrip ? f.input.grip : "normal";
   const Leff = effectiveWeaponLength(def, grip, w.broken);
   const inertia = weaponInertia(def, grip, w.broken);
   const gripControl = grip === "half" ? 1.35 : grip === "long" ? 0.8 : 1;
-  const torque = 34 * (twoH ? 1.6 : 1) * control * gripControl * (f.kind === "bell" ? 5 : 1);
+  // Torque budget at the grip, in N·m. This is the number the whole feel hangs
+  // on: measured against real inertias it gives a rondel ~0.2 s to come around,
+  // a longsword ~0.35–0.45 s of committed acceleration, and a halberd a slow
+  // ~0.7 s wind-up that cannot be stopped or reversed on a coin flip. The bell
+  // bearer is a 1.75-scale giant, hence the larger budget — its inertia is
+  // larger still, so it stays the slowest thing on the field.
+  const torque = 11 * (twoH ? 1.85 : 1) * control * gripControl * (f.kind === "bell" ? 3 : 1);
   const commit = f.input.attack || f.thrustT > 0;
   const guarding = f.input.guard;
+  const heft = weaponHeft(def, grip);
 
   // ── Angular (blade) controller ──────────────────────────────────────────
   // Human torque is limited, so angular acceleration = torque / inertia.
-  // A dagger (I≈0.05) snaps around almost instantly; a halberd (I≈3.3)
-  // needs ~0.5 s of committed wind-up and keeps travelling when you let go.
   // Peak speed is still high for every weapon — the weight is felt in the
   // *start*, the *stop* and the reversal, not in a permanently slow blade.
-  // PD gains derive from the acceleration limit so the blade lags behind
-  // the hand, overshoots slightly on a committed swing and settles in guard.
-  const maxAlphaRaw = clamp(torque / inertia, 2.2, 160);
+  // The PD stiffness is tied to the acceleration limit (k = α·gain): a light
+  // blade brakes close to its target, a heavy one (low gain) saturates longer,
+  // overshoots its line and needs real distance to stop — follow-through you
+  // must plan for, the way a committed cut carries past the opponent.
+  const maxAlphaRaw = clamp(torque / inertia, 2.0, 130);
   const maxAlpha = maxAlphaRaw * (commit ? 1 : guarding ? 0.9 : 0.55);
-  const k = clamp(maxAlphaRaw * (commit ? 4.2 : guarding ? 2.6 : 1.8), 6, 600);
-  const zeta = commit ? 0.85 : guarding ? 1.25 : 1.05;
+  const gainK = commit ? clamp(4.6 - heft * 2.2, 1.6, 4.6) : guarding ? 2.0 : 1.4;
+  const k = clamp(maxAlphaRaw * gainK, 4, 320);
+  const zeta = commit ? 0.78 : guarding ? 1.15 : 0.95;
   const c = 2 * zeta * Math.sqrt(k);
 
   const axisRaw = cross(w.dir, target.dir);
   const sinA = len(axisRaw);
   const angle = Math.atan2(sinA, dot(w.dir, target.dir));
   const axis = sinA > 1e-5 ? mul(axisRaw, 1 / sinA) : v(0, 1, 0);
-  let alpha = sub(mul(axis, angle * k), mul(w.omega, c));
+  // Velocity feed-forward: servo the *velocity error* against how fast the
+  // target itself is moving. A continuous mouse gesture is a continuously
+  // moving target, so the blade is dragged through a continuous arc at
+  // gesture speed — sweeping the mouse fences, holding it still brakes.
+  // (Position-only PD can only lunge at static targets and stop dead,
+  // which reads as wooden and amplitude-less.) The estimate is smoothed
+  // and capped; torque/inertia limits still govern how fast it can build.
+  let omegaT = v(f.buffs.omtX ?? 0, f.buffs.omtY ?? 0, f.buffs.omtZ ?? 0);
+  if (f.buffs.tdx === undefined) {
+    f.buffs.tdx = target.dir.x; f.buffs.tdy = target.dir.y; f.buffs.tdz = target.dir.z;
+  } else {
+    const prevDir = v(f.buffs.tdx, f.buffs.tdy, f.buffs.tdz);
+    f.buffs.tdx = target.dir.x; f.buffs.tdy = target.dir.y; f.buffs.tdz = target.dir.z;
+    const axv = cross(prevDir, target.dir);
+    const sl = len(axv);
+    const angT = Math.atan2(sl, dot(prevDir, target.dir));
+    if (sl > 1e-6 && angT > 1e-5) {
+      let inst = mul(axv, (angT / sl) * (1 / dt));
+      const il = len(inst);
+      if (il > 14) inst = mul(inst, 14 / il);
+      const blend = Math.min(1, dt * 16);
+      omegaT = v(
+        omegaT.x + (inst.x - omegaT.x) * blend,
+        omegaT.y + (inst.y - omegaT.y) * blend,
+        omegaT.z + (inst.z - omegaT.z) * blend,
+      );
+    } else {
+      omegaT = mul(omegaT, Math.max(0, 1 - dt * 10));
+    }
+    f.buffs.omtX = omegaT.x; f.buffs.omtY = omegaT.y; f.buffs.omtZ = omegaT.z;
+  }
+  let alpha = sub(mul(axis, angle * k), mul(sub(w.omega, omegaT), c));
   // Gravity droop: a head-heavy weapon sags when the hands cannot hold it.
   // The PD controller counters it, so the sag shows as a small steady-state
   // offset that grows with fatigue — the blade visibly sinks when tired.
-  const droop = clamp((def.mass * 9.8 * def.com * Leff) / (inertia + 0.2), 0, 9) * 0.16 * clamp(1.15 - control, 0, 1.15);
+  const droop = clamp((def.mass * 9.8 * def.com * Leff) / (inertia + 0.2), 0, 9) * 0.22 * clamp(1.15 - control, 0, 1.15);
   alpha = add(alpha, mul(cross(w.dir, v(0, -1, 0)), droop));
   // Reversing a swing that still carries momentum costs torque: you must
-  // first brake the blade before you can send it back. This is what makes
-  // frantic mouse flicks feel weak — the weapon is still travelling.
-  if (commit && dot(w.omega, alpha) < 0 && len(w.omega) > 2) alpha = mul(alpha, 0.72);
+  // first brake the blade before you can send it back. The penalty grows
+  // with heft — a halberd at full swing keeps travelling ~0.7 s before it
+  // can come back, a dagger barely notices. Frantic flicks stay weak.
+  if (commit && dot(w.omega, alpha) < 0 && len(w.omega) > 2) alpha = mul(alpha, clamp(1.15 - heft * 0.5, 0.55, 1));
   const al = len(alpha);
   if (al > maxAlpha) alpha = mul(alpha, maxAlpha / al);
   w.omega = add(w.omega, mul(alpha, dt));
   // Peak angular speed from inertia, capped by a realistic tip speed.
-  let maxW = clamp(7.5 / Math.sqrt(inertia + 0.06), 3.2, 16);
-  maxW = Math.min(maxW, 11 / Math.max(0.2, Leff));
+  let maxW = clamp(7.2 / Math.sqrt(inertia + 0.05), 3.0, 15);
+  maxW = Math.min(maxW, 10.5 / Math.max(0.2, Leff));
   maxW *= (0.62 + 0.38 * clamp(control, 0, 1.3)) * (commit ? 1 : 0.75) * (f.kind === "bell" ? 0.75 : 1);
   const wl = len(w.omega);
   if (wl > maxW) w.omega = mul(w.omega, maxW / wl);
@@ -600,27 +665,56 @@ export function updateWeapon(f: Fighter, dt: number) {
   // blade trails behind it — the core Half Sword lag.
   const lunging = f.thrustT > 0;
   const clock = f.buffs.clock ?? 0;
-  const tremor = clamp((f.fatigue - 0.45) * def.mass * 0.6, 0, 0.5);
+  const tremor = clamp((f.fatigue - 0.4) * def.mass * 0.9, 0, 0.7);
   const handTarget = add(target.hand, v(
     Math.sin(clock * 11 + f.id * 1.7) * 0.014 * tremor,
     Math.sin(clock * 13.3) * 0.011 * tremor - clamp((def.mass - 1) * 0.018, 0, 0.045) * clamp(1 - control * 0.5, 0, 1),
     0,
   ));
-  const accMax = clamp((36 * control * (twoH ? 1.2 : 1)) / Math.sqrt(def.mass + 0.35), 3, 40) * (lunging ? 2.0 : 1);
-  const kHand = commit ? 120 : guarding ? 70 : 45;
-  const cHand = commit ? 16 : 12;
-  let acc = sub(mul(sub(handTarget, w.hand), kHand), mul(w.handVel, cHand));
+  // The hand must drag the weapon's mass with it, so its acceleration budget
+  // falls as mass rises: a dagger hand snaps (~11 m/s²), a longsword hand
+  // hauls (~7–9 m/s²), a halberd hand lumbers (~5–6 m/s²). Because cuts in
+  // this model are mostly hand travel + blade lag, this budget is what you
+  // actually feel as "the hilt arrives late, the blade trails behind it".
+  // A thrust may spend more — the whole body drives it.
+  const accMax = clamp((11 * control * (twoH ? 1.35 : 1)) / (0.62 + 0.5 * def.mass), 1.6, 15)
+    * (lunging ? 3.2 : 1) * (f.kind === "bell" ? 0.55 : 1);
+  const kHand = commit ? 70 : guarding ? 38 : 24;
+  const cHand = 2 * (commit ? 0.9 : guarding ? 1.1 : 1.0) * Math.sqrt(kHand);
+  // Hand velocity feed-forward, same idea as the blade: a hand target that
+  // keeps travelling (continuous gesture) pulls the hand along with it
+  // instead of the spring always chasing a step change from rest.
+  let handVelT = v(f.buffs.hvtX ?? 0, f.buffs.hvtY ?? 0, f.buffs.hvtZ ?? 0);
+  if (f.buffs.thx === undefined) {
+    f.buffs.thx = target.hand.x; f.buffs.thy = target.hand.y; f.buffs.thz = target.hand.z;
+  } else {
+    const prevHand = v(f.buffs.thx, f.buffs.thy, f.buffs.thz);
+    f.buffs.thx = target.hand.x; f.buffs.thy = target.hand.y; f.buffs.thz = target.hand.z;
+    let instH = mul(sub(target.hand, prevHand), 1 / dt);
+    const ih = len(instH);
+    if (ih > 7) instH = mul(instH, 7 / ih);
+    const blendH = Math.min(1, dt * 14);
+    handVelT = v(
+      handVelT.x + (instH.x - handVelT.x) * blendH,
+      handVelT.y + (instH.y - handVelT.y) * blendH,
+      handVelT.z + (instH.z - handVelT.z) * blendH,
+    );
+    f.buffs.hvtX = handVelT.x; f.buffs.hvtY = handVelT.y; f.buffs.hvtZ = handVelT.z;
+  }
+  let acc = sub(mul(sub(handTarget, w.hand), kHand), mul(sub(w.handVel, handVelT), cHand));
   const a = len(acc);
   if (a > accMax) acc = mul(acc, accMax / a);
   w.handVel = add(w.handVel, mul(acc, dt));
   w.hand = add(w.hand, mul(w.handVel, dt));
 
   // ── Effort / fatigue ────────────────────────────────────────────────────
-  // A full longsword swing costs ~0.05 fatigue, a halberd swing ~0.09, a
-  // dagger flick ~0.02. Holding a heavy blade high also slowly tires you.
-  const effortRate = (Math.min(al, maxAlpha) / Math.max(1, maxAlphaRaw) * 0.045
-    + len(w.handVel) * def.mass * 0.002
-    + len(w.omega) * def.mass * 0.0016) * (commit ? 1 : guarding ? 0.22 : 0.1);
+  // Cost follows real exertion: torque used, hand momentum dragged and
+  // angular momentum carried. A committed longsword swing now costs
+  // ~0.04–0.05 fatigue, a halberd ~0.08–0.1, a dagger flick ~0.015.
+  // Holding a heavy blade high also slowly tires you.
+  const effortRate = (Math.min(al, maxAlpha) / Math.max(1, maxAlphaRaw) * 0.065
+    + len(w.handVel) * def.mass * 0.003
+    + len(w.omega) * inertia * 0.0028) * (commit ? 1 : guarding ? 0.26 : 0.12);
   f.fatigue = clamp(f.fatigue + effortRate * dt * stats.fatigue * (twoH ? 0.8 : 1), 0, 1);
   if (w.dir.y > 0.4 && def.mass > 1.8 && !commit) {
     f.fatigue = clamp(f.fatigue + dt * 0.009 * def.mass * clamp(1 - control * 0.3, 0.2, 1), 0, 1);
@@ -629,7 +723,10 @@ export function updateWeapon(f: Fighter, dt: number) {
   if (f.shield) {
     const { aimX, aimY, guard } = f.input;
     const t = guard ? v(-0.08 + aimX * 0.28, 1.25 + aimY * 0.35, 0.46) : v(-0.34, 1.12, 0.26);
-    const rate = clamp(dt * 6 * armHealth(f, "lArm") * (1 - f.fatigue * 0.5), 0, 1);
+    // Raising a shield is a physical act with a heavy board on the forearm:
+    // it takes ~0.3 s to come up, slower when tired or hurt — a shield
+    // snapped up at the last instant covers less than an early one.
+    const rate = clamp(dt * 3.2 * armHealth(f, "lArm") * (1 - f.fatigue * 0.5), 0, 1);
     f.shield.off = v(
       f.shield.off.x + (t.x - f.shield.off.x) * rate,
       f.shield.off.y + (t.y - f.shield.off.y) * rate,

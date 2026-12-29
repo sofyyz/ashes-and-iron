@@ -6,14 +6,22 @@ import {
 } from "./fighter";
 import { emit, log, onKill, sense, type World } from "./world";
 
+// Energy (J) a committed blow must carry to start penetrating each material.
+// Calibrated to the honest energies of the current physics: a full longsword
+// cut ≈ 40 J, a half-grip spear thrust ≈ 55–85 J, a halberd cut ≈ 85 J,
+// a mace swing ≈ 50 J. Consequences by design:
+//  - cuts skate off mail and plate; cloth/leather barely stop a committed edge
+//  - thrusts bite mail, and plate only through the gaps (see applyHit)
+//  - blunt energy is mostly *transferred* through armour (TRANSFER below):
+//    plate stops the edge, not the thump — ribs, wrists and helmets still suffer
 const THRESHOLD: Record<Material, Record<DamageType, number>> = {
-  none: { cut: 6, pierce: 5, blunt: 6 },
-  cloth: { cut: 34, pierce: 20, blunt: 14 },
-  leather: { cut: 28, pierce: 22, blunt: 10 },
-  mail: { cut: 120, pierce: 55, blunt: 16 },
-  plate: { cut: 330, pierce: 140, blunt: 24 },
+  none: { cut: 3, pierce: 3, blunt: 3 },
+  cloth: { cut: 18, pierce: 14, blunt: 10 },
+  leather: { cut: 15, pierce: 16, blunt: 8 },
+  mail: { cut: 72, pierce: 36, blunt: 12 },
+  plate: { cut: 175, pierce: 98, blunt: 20 },
 };
-const TRANSFER: Record<Material, number> = { none: 1, cloth: 0.82, leather: 0.86, mail: 0.74, plate: 0.55 };
+const TRANSFER: Record<Material, number> = { none: 1, cloth: 0.8, leather: 0.85, mail: 0.72, plate: 0.52 };
 const ZONE_NAMES: Record<Zone, string> = { head: "голову", torso: "корпус", arms: "руку", hands: "кисть", legs: "ногу" };
 
 export const PART_NAMES: Record<Part, string> = {
@@ -67,14 +75,18 @@ export function applyHit(world: World, target: Fighter, hit: HitInfo): HitResult
   let pen: number;
   let concussive = 0;
   if (hit.type === "blunt") {
-    pen = Math.max(0, E * TRANSFER[material] - th);
+    // Blunt force does not "penetrate" — it is transmitted. Only a small
+    // share is absorbed by the material itself (th·0.45); the rest arrives
+    // in the limb/ribs/head behind the armour, scaled by TRANSFER.
+    pen = Math.max(0, E * TRANSFER[material] - th * 0.45);
+    concussive = pen * 0.35;
   } else {
     pen = Math.max(0, E * (hit.type === "pierce" ? attackerStats?.pierce ?? 1 : 1) - th);
-    concussive = Math.max(0, E * (material === "none" ? 0 : 0.14) - 4);
+    concussive = Math.max(0, E * (material === "mail" || material === "plate" ? 0.12 : 0) - 3);
   }
 
   if (piece) {
-    const wear = (hit.energy / (material === "plate" ? 2400 : 1100)) * (attackerStats?.armorBreak ?? 1) * (hit.type === "blunt" ? 1.5 : 1);
+    const wear = (hit.energy / (material === "plate" ? 1500 : 700)) * (attackerStats?.armorBreak ?? 1) * (hit.type === "blunt" ? 1.5 : 1);
     piece.cond -= wear;
     if (piece.cond <= 0) {
       target.armor[zone] = null;
@@ -86,27 +98,29 @@ export function applyHit(world: World, target: Fighter, hit: HitInfo): HitResult
   const inj = target.injuries[part];
   const headMul = part === "head" ? 1.7 : part === "torso" ? 1 : 0.9;
   const scaleResist = target.kind === "bell" ? 4.5 : 1;
-  const trauma = ((hit.type === "cut" ? pen / 110 : hit.type === "pierce" ? pen / 85 : pen / 150) + concussive / 500) * headMul / scaleResist;
+  const trauma = ((hit.type === "cut" ? pen / 95 : hit.type === "pierce" ? pen / 78 : pen / 115) + concussive / 260) * headMul / scaleResist;
   inj.trauma += trauma;
   if (hit.type !== "blunt" && pen > 0) {
     const limb = part === "head" || part === "torso" ? 1 : 0.65;
-    inj.bleed += ((pen / 120) * (hit.type === "pierce" ? 0.018 : 0.013) * limb) / scaleResist;
+    inj.bleed += ((pen / 120) * (hit.type === "pierce" ? 0.022 : 0.016) * limb) / scaleResist;
   }
 
   if (part === "head") {
-    target.consciousness -= (E * TRANSFER[material] * (hit.type === "blunt" ? 1 : 0.55)) / 230 / scaleResist;
+    target.consciousness -= (E * TRANSFER[material] * (hit.type === "blunt" ? 1 : 0.55)) / 210 / scaleResist;
   }
-  if (part === "torso") target.fatigue = clamp(target.fatigue + (E * TRANSFER[material]) / 900, 0, 1);
+  if (part === "torso") target.fatigue = clamp(target.fatigue + (E * TRANSFER[material]) / 650, 0, 1);
 
   const limbPart = part !== "head" && part !== "torso";
-  if (limbPart && !inj.fracture && hit.type === "blunt" && pen > 40 && target.kind !== "bell") {
+  if (limbPart && !inj.fracture && hit.type === "blunt" && pen > 34 && target.kind !== "bell") {
     inj.fracture = true;
     emit(world, "crack", hit.point, hit.dir);
     log(world, `Перелом: ${PART_NAMES[part].toLowerCase()} (${target.name})`);
   }
 
   // Dismemberment depends on the physics of the blow, not on accumulated damage alone.
-  const severAt = (part === "head" ? 150 : part.endsWith("Arm") ? 105 : 140) * (hit.attacker?.flags.has("executioner") ? 0.72 : 1);
+  // Only a truly committed cut through a poorly protected limb/head severs:
+  // a halberd or axe through cloth/bare flesh, never through plate.
+  const severAt = (part === "head" ? 62 : part.endsWith("Arm") ? 44 : 58) * (hit.attacker?.flags.has("executioner") ? 0.72 : 1);
   if (part !== "torso" && !inj.severed && hit.type === "cut" && hit.weapon.edge >= 0.6 && material !== "plate" && pen > severAt && hit.incidence > 0.45 && target.kind !== "bell" && target.kind !== "hound") {
     inj.severed = true;
     inj.bleed += part === "head" ? 0.2 : 0.035;
@@ -125,7 +139,7 @@ export function applyHit(world: World, target: Fighter, hit: HitInfo): HitResult
 
   // Heavy blows to the hand or arm can knock the weapon loose.
   if ((part === "rArm" || (part === "lArm" && weaponDef(target).twoHanded)) && !inj.severed) {
-    const gripPower = target.stats.grip * (zone === "hands" ? 85 : 140);
+    const gripPower = target.stats.grip * (zone === "hands" ? 46 : 78);
     if (pen + concussive * 2 > gripPower) disarm(world, target, mul(hit.dir, 3));
   }
 
@@ -293,7 +307,7 @@ function hitShield(world: World, a: Fighter, b: Fighter, s: Sample, def: WeaponD
     damageShield(world, b, energy * def.shieldDamage * a.stats.armorBreak, p, dir);
     b.leanVel = add(b.leanVel, mul(flat(dir), (def.mass * speed * 1.8) / bodyMass(b) / b.stats.balance));
     b.fatigue = clamp(b.fatigue + energy / 2500, 0, 1);
-    if (b.shield && energy * def.bite > (a.flags.has("livingblade") ? 130 : 55)) {
+    if (b.shield && energy * def.bite > (a.flags.has("livingblade") ? 110 : 38)) {
       lodge(world, a, b, "shield", p, (energy * def.bite) / 220);
     } else {
       a.weapon.omega = mul(a.weapon.omega, -0.35);
@@ -332,7 +346,7 @@ function hitBody(world: World, a: Fighter, b: Fighter, s: Sample, def: WeaponDef
 
   const axial = dot(dir, axis);
   const thrusting = axial > 0.62 && def.point > 0.2;
-  if (speed < (thrusting ? 3.4 : 2.6) || dot(dir, normal) > 0.35) {
+  if (speed < (thrusting ? 3.0 : 2.2) || dot(dir, normal) > 0.35) {
     // slow contact only pushes
     const push = mul(normal, -0.6 * dt * 60 * best.depth);
     bi.vel = add(bi.vel, mul(push, 8));
@@ -347,7 +361,7 @@ function hitBody(world: World, a: Fighter, b: Fighter, s: Sample, def: WeaponDef
   let quality: number;
   if (thrusting) {
     type = "pierce";
-    quality = def.point * 2.1 * (grip === "half" ? 1.45 : 1);
+    quality = def.point * 2.3 * (grip === "half" ? 1.45 : 1);
   } else if (def.edge > 0 && onHead && !a.weapon.broken) {
     type = "cut";
     quality = def.edge * sweet * (grip === "half" ? 0.5 : 1);
@@ -358,8 +372,8 @@ function hitBody(world: World, a: Fighter, b: Fighter, s: Sample, def: WeaponDef
   const mEff = def.mass * (0.45 + 0.55 * def.com) + 0.3;
   const energy = 0.5 * mEff * speed * speed * quality * (0.55 + 0.45 * a.stats.strength) * (grip === "long" ? 1.12 : 1);
 
-  if (energy < 9) return; // a mere touch is not a blow
-  a.hitCooldown.set(b.id, world.time + 0.55);
+  if (energy < 7) return; // a mere touch is not a blow
+  a.hitCooldown.set(b.id, world.time + 0.5);
   const res = applyHit(world, b, { energy, type, capsule: best.cap, t: best.t, point, dir, incidence, attacker: a, weapon: def });
 
   if (a.weapon.fire > 0 || a.flags.has("emberblood")) {
@@ -373,7 +387,11 @@ function hitBody(world: World, a: Fighter, b: Fighter, s: Sample, def: WeaponDef
   const J = mEff * speed * (def.blunt > 1 || def.id === "bell" ? 1.7 : 1);
   bi.vel = add(bi.vel, mul(dir, J / 9));
   bj.vel = add(bj.vel, mul(dir, J / 9));
-  const shove = (J * 5.2) / bodyMass(b) / (b.stats.balance * (b.buffs.root > 0 ? 3 : 1));
+  // A solid hit must visibly stagger the body: the lean impulse is tuned so
+  // a committed longsword cut rocks a knight (~0.15 lean), a halberd or mace
+  // blow drives almost anyone backward, and only a truly massive hit on a
+  // light, tired fighter puts him on the ground (shove > 2.4 below).
+  const shove = (J * 9) / bodyMass(b) / (b.stats.balance * (b.buffs.root > 0 ? 3 : 1));
   b.leanVel = add(b.leanVel, mul(flat(dir), shove));
   if (shove > 2.4 && b.alive) {
     knockDown(b, 1.8, mul(flat(dir), 2.5));
@@ -381,10 +399,13 @@ function hitBody(world: World, a: Fighter, b: Fighter, s: Sample, def: WeaponDef
   }
 
   if (res.penetrated > 0) {
-    a.weapon.omega = mul(a.weapon.omega, 0.22);
-    a.weapon.handVel = mul(a.weapon.handVel, 0.32);
+    // Follow-through: a blade that bites keeps travelling past the target
+    // (dragged by the cut), it does not stop dead on the surface. Only a
+    // lodged blade (below) or a clang off armour (else branch) kills it.
+    a.weapon.omega = mul(a.weapon.omega, 0.5);
+    a.weapon.handVel = mul(a.weapon.handVel, 0.55);
     const bite = res.penetrated * def.bite * (thrusting ? 1 : 0.8);
-    if (b.alive && bite > (a.flags.has("livingblade") ? 140 : 62) && !b.injuries[CAPSULES[best.cap][3]].severed) {
+    if (b.alive && bite > (a.flags.has("livingblade") ? 115 : 48) && !b.injuries[CAPSULES[best.cap][3]].severed) {
       lodge(world, a, b, "body", point, bite / 190);
     }
   } else {
@@ -445,15 +466,16 @@ function clash(world: World, a: Fighter, b: Fighter, samples: Map<number, Sample
     aFaster = len(sub(va, a.vel)) >= len(sub(vb, b.vel));
   }
   const [striker, receiver, sd, rd] = aFaster ? [a, b, da, db] : [b, a, db, da];
-  const power = receiver.stats.grip * receiver.stats.strength * Math.max(0.2, armHealth(receiver, "rArm")) * (rd.twoHanded && !receiver.shield ? 1.5 : 1) * (1 - receiver.fatigue * 0.55) * (receiver.input.guard ? 1.55 : 1);
-  if (J > 18 * Math.max(0.55, power) && striker.team !== receiver.team) {
-    disarm(world, receiver, mul(n, aFaster ? 3 : -3));
-    return;
-  }
+  const power = receiver.stats.grip * receiver.stats.strength * Math.max(0.2, armHealth(receiver, "rArm")) * (rd.twoHanded && !receiver.shield ? 1.5 : 1) * (1 - receiver.fatigue * 0.55) * (receiver.input.guard ? 1.35 : 1);
 
   // A sword-on-sword contact becomes a true active parry when the defender is holding
-  // a guard line. The block is resolved from the actual segment collision and incoming
-  // impulse, not from a timed canned animation. It also suppresses the same-frame body hit.
+  // a guard line. The outcome is *deterministic physics*, not a dice roll: the
+  // striker's impulse J is compared against the defender's leverage. Contact near
+  // the defender's hilt is strong (short lever for the attacker, long for the
+  // defender); contact near the defender's tip, tired arms or a one-handed grip
+  // let the blow crash through or merely bind. A bound attack is eaten — the
+  // striker's weapon is slowed and cannot instantly follow through into the body.
+  let deflected = false;
   if (receiver.input.guard && striker.team !== receiver.team) {
     const toAttacker = norm(flat(sub(striker.pos, receiver.pos)));
     const facing = rotY(v(0, 0, 1), receiver.yaw);
@@ -462,27 +484,49 @@ function clash(world: World, a: Fighter, b: Fighter, samples: Map<number, Sample
     // contact must be controlled by a stable hand. This avoids parries from behind or
     // while the defender is wildly flailing the weapon.
     const guardFacesThreat = dot(flat(facing), toAttacker) > -0.12 && dot(flat(guardDir), toAttacker) > -0.28;
-    const stableHands = len(receiver.weapon.handVel) < 5 && len(receiver.weapon.omega) < 8;
-    // Even a perfectly placed guard does not stop every blow: tired arms
-    // and very fast strikes slip through. Chance rises with difficulty.
-    const parryChance = clamp(0.3 + world.config.difficulty * 0.35 - receiver.fatigue * 0.5 - Math.max(0, speed - 7) * 0.05, 0.08, 0.8);
-    if (guardFacesThreat && stableHands && world.rand() < parryChance) {
-      striker.weapon.omega = mul(striker.weapon.omega, -0.52);
-      striker.weapon.handVel = mul(striker.weapon.handVel, -0.58);
-      receiver.weapon.omega = mul(receiver.weapon.omega, 0.24);
-      receiver.weapon.handVel = mul(receiver.weapon.handVel, 0.22);
-      receiver.fatigue = clamp(receiver.fatigue + J * 0.0009, 0, 1);
-      striker.fatigue = clamp(striker.fatigue + J * 0.0016, 0, 1);
-      striker.hitCooldown.set(receiver.id, world.time + 0.22);
-      emit(world, "spark", res.c1, n, clamp(speed / 6, 0.65, 2.2));
-      if (receiver.id === world.controlledId) sense(world, "Клинок встретил удар — блок принят.");
-      if (striker.id === world.controlledId) sense(world, "Ваш удар отведён оружием противника.");
-      log(world, `${receiver.name} принимает удар в стойку`);
+    const stableHands = len(receiver.weapon.handVel) < 6 && len(receiver.weapon.omega) < 9;
+    if (guardFacesThreat && stableHands) {
+      const contactU = clamp(aFaster ? res.t : res.s, 0, 1); // 0 at receiver's grip, 1 at tip
+      const leverage = Math.max(0.45, 1.35 - contactU * 0.8);
+      const parryImpulse = 3.6 * power * leverage;
+      if (J < parryImpulse) {
+        deflected = true;
+        striker.weapon.omega = mul(striker.weapon.omega, -0.52);
+        striker.weapon.handVel = mul(striker.weapon.handVel, -0.58);
+        receiver.weapon.omega = mul(receiver.weapon.omega, 0.24);
+        receiver.weapon.handVel = mul(receiver.weapon.handVel, 0.22);
+        receiver.fatigue = clamp(receiver.fatigue + J * 0.0009, 0, 1);
+        striker.fatigue = clamp(striker.fatigue + J * 0.0016, 0, 1);
+        striker.hitCooldown.set(receiver.id, world.time + 0.3);
+        emit(world, "spark", res.c1, n, clamp(speed / 6, 0.65, 2.2));
+        if (receiver.id === world.controlledId) sense(world, "Клинок встретил удар — блок принят.");
+        if (striker.id === world.controlledId) sense(world, "Ваш удар отведён оружием противника.");
+        log(world, `${receiver.name} принимает удар в стойку`);
+      } else if (J < parryImpulse * 1.7) {
+        // Bind: neither blade wins. Both weapons are dragged down and the
+        // attack does not reach the body this beat — push, slide, disengage.
+        striker.weapon.omega = mul(striker.weapon.omega, 0.18);
+        striker.weapon.handVel = mul(striker.weapon.handVel, 0.3);
+        receiver.weapon.omega = mul(receiver.weapon.omega, 0.4);
+        striker.hitCooldown.set(receiver.id, world.time + 0.28);
+        receiver.fatigue = clamp(receiver.fatigue + J * 0.0012, 0, 1);
+        striker.fatigue = clamp(striker.fatigue + J * 0.0012, 0, 1);
+        emit(world, "spark", res.c1, n, clamp(speed / 8, 0.4, 1.4));
+        if (receiver.id === world.controlledId) sense(world, "Клинки связались — удар не прошёл, но руки трясёт.");
+        if (striker.id === world.controlledId) sense(world, "Ваш клинок связан оружием противника.");
+      }
     }
   }
 
+  // An overwhelming blow that was not parried can tear the weapon loose —
+  // but only a truly one-sided impulse against weak, tired hands.
+  if (!deflected && J > 11 * Math.max(0.55, power) && speed > 5 && striker.team !== receiver.team) {
+    disarm(world, receiver, mul(n, aFaster ? 3 : -3));
+    return;
+  }
+
   if (!receiver.flags.has("livingblade") && speed > 6) {
-    receiver.weapon.integrity -= (J * speed * sd.blunt) / (rd.sturdiness * 2300);
+    receiver.weapon.integrity -= (J * speed * sd.blunt) / (rd.sturdiness * 1900);
     if (receiver.weapon.integrity <= 0 && !receiver.weapon.broken && receiver.kind !== "bell") {
       receiver.weapon.broken = true;
       emit(world, "metalbreak", aFaster ? res.c2 : res.c1, n);

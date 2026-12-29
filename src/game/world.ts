@@ -2,7 +2,7 @@ import { add, angleDiff, clamp, dist, dot, flatDist, len, mul, norm, rng, rotY, 
 import { ARMOR, HEROES, RELICS, TREE, WEAPONS, canAllocate, canRefund } from "./data";
 import {
   armHealth, armorMass, createParticles, emptyInput, hasWeapon, knockDown, legHealth, local2world, recomputeStats,
-  shieldWorld, standUp, updateBody, updateWeapon, weaponDef, CAPSULES, type Fighter, type Input, type Kind,
+  shieldWorld, standUp, thrustDuration, updateBody, updateWeapon, weaponDef, CAPSULES, type Fighter, type Input, type Kind,
 } from "./fighter";
 import { applyHit, checkDeath, combatStep, dropWeapon, updateStuck } from "./combat";
 import { botThink, monsterThink, type Brain } from "./ai";
@@ -606,25 +606,42 @@ function moveFighter(world: World, f: Fighter, dt: number) {
   const inp = f.input;
   if (f.ragdoll > 0) {
     f.vel = v();
+    f.buffs.yawVel = 0;
     return;
   }
   const legs = legHealth(f);
   const armor = armorMass(f);
   const weaponMass = hasWeapon(f) ? weaponDef(f).mass : 0;
-  // Load: full plate (~26 kg) + a longsword costs a knight ~23% of his
-  // pace and ~30% of his turning speed; a lightly armoured hunter with a
-  // spear keeps almost everything. Armour is a real trade-off now.
-  const load = clamp(1 - Math.max(0, armor - 6) * 0.011 * (1 - clamp(f.stats.carry, 0, 0.8)) - Math.max(0, weaponMass - 1.2) * 0.03, 0.58, 1);
-  const turnLoad = clamp(1 - Math.max(0, armor - 6) * 0.006 - Math.max(0, weaponMass - 1.2) * 0.04, 0.55, 1);
-  const rate = (f.kind === "bell" ? 1.1 : f.kind === "hound" ? 3.2 : 2.6 * (0.5 + 0.5 * f.consciousness))
-    * turnLoad * (1 - f.fatigue * 0.3) * (inp.attack ? 0.55 : inp.guard ? 0.7 : 1);
-  f.yaw += clamp(angleDiff(inp.yaw, f.yaw), -rate * dt, rate * dt);
+  // Everything carried counts: plate, the weapon in the hand (a two-hander
+  // mostly in both hands, a one-hander half in each) and a raised shield's
+  // board on the forearm. Full plate (~28 kg carried) costs a knight ~25%
+  // of his pace and noticeably slows his turn; a hunter in gambeson with a
+  // spear keeps almost everything. Armour is a real trade-off.
+  const carried = armor + weaponMass * (hasWeapon(f) && weaponDef(f).twoHanded ? 0.8 : 0.5) + (f.shield ? 3.5 : 0);
+  const load = clamp(1 / (1 + Math.max(0, carried - 7) * 0.014 * (1 - clamp(f.stats.carry, 0, 0.75))), 0.55, 1);
+  // Turning is a physical act too: yaw has its own velocity with a limited
+  // angular acceleration, so a laden fighter cannot snap 90° in half a
+  // second, and a fighter mid-swing can barely turn at all — you face where
+  // your feet were planted when you committed. Spin-flicks die here.
+  const maxRate = (f.kind === "bell" ? 0.8 : f.kind === "hound" ? 2.4 : 1.85 * (0.5 + 0.5 * f.consciousness))
+    * Math.pow(load, 0.7) * (1 - f.fatigue * 0.35) * (inp.attack || f.thrustT > 0 ? 0.5 : inp.guard ? 0.65 : 1);
+  let yawVel = f.buffs.yawVel ?? 0;
+  const diffYaw = angleDiff(inp.yaw, f.yaw);
+  const wantVel = clamp(diffYaw * 6, -maxRate, maxRate);
+  const yawAcc = (f.kind === "bell" ? 2.2 : f.kind === "hound" ? 9 : 5.5) * load;
+  yawVel += clamp(wantVel - yawVel, -yawAcc * dt, yawAcc * dt);
+  let stepYaw = yawVel * dt;
+  if (Math.abs(stepYaw) > Math.abs(diffYaw)) stepYaw = diffYaw;
+  f.yaw += stepYaw;
+  if (Math.abs(diffYaw) < 0.002) yawVel = 0;
+  f.buffs.yawVel = yawVel;
 
-  // Deliberate walk, not a jog: ~2.9 m/s unladen, ~2.1 m/s in full plate.
-  const base = f.kind === "hound" ? 3.8 : f.kind === "bell" ? 1.6 : 2.9;
+  // Deliberate combat walk, not a jog: ~2.35 m/s unladen, ~1.8 m/s in full
+  // plate. Backpedalling and strafing are slower than advancing, as in life.
+  const base = f.kind === "hound" ? 3.4 : f.kind === "bell" ? 1.35 : 2.35;
   let speed = base * f.stats.speed * load * (1 - f.fatigue * 0.45) * (legs === 0 ? 0.08 : legs);
-  if (inp.guard) speed *= 0.55;
-  if (inp.attack) speed *= 0.62;
+  if (inp.guard) speed *= 0.5;
+  if (inp.attack) speed *= 0.55;
   if (inWater(world, f.pos)) speed *= 0.6;
   let mx = inp.mx;
   let mz = inp.mz;
@@ -633,15 +650,18 @@ function moveFighter(world: World, f: Fighter, dt: number) {
     mx /= m;
     mz /= m;
   }
-  if (mz < 0) mz *= 0.7;
+  if (mz < 0) mz *= 0.68;
+  mx *= 0.85; // sidestepping is never as fast as stepping in
   const want = rotY(v(mx * speed, 0, mz * speed), f.yaw);
-  // Acceleration is the weight you feel in your legs: ~1 s to reach full
-  // pace in plate, and stopping slides a little instead of halting dead.
-  const accel = (3.2 * load / (1 + weaponMass * 0.08)) * (f.buffs.charge > 0 ? 0.1 : 1);
+  // Acceleration is the weight you feel in your legs: over a second to reach
+  // full pace in plate. Braking is a little harder than starting, but the
+  // torso still overshoots forward (see lean impulse below) — momentum
+  // carrying the upper body past the feet is what makes stops feel heavy.
+  const accel = (2.35 * load / (1 + weaponMass * 0.06)) * (f.buffs.charge > 0 ? 0.1 : 1);
   const dv = sub(want, f.vel);
   const dl = Math.hypot(dv.x, dv.z);
   const braking = dl > 1e-5 && dot(want, f.vel) < Math.hypot(want.x, want.z) * Math.hypot(f.vel.x, f.vel.z) * 0.5;
-  const step = Math.min(dl, (braking ? accel * 1.5 : accel) * dt);
+  const step = Math.min(dl, (braking ? accel * 1.45 : accel) * dt);
   if (dl > 1e-5) {
     const before = { ...f.vel };
     f.vel = add(f.vel, v((dv.x / dl) * step, 0, (dv.z / dl) * step));
@@ -649,25 +669,31 @@ function moveFighter(world: World, f: Fighter, dt: number) {
     f.leanVel = add(f.leanVel, mul(sub(f.vel, before), 0.55));
   }
 
-  if (inp.dash && !f.prevDash && legs > 0.3 && f.fatigue < 0.75 && (f.buffs.dashT ?? 0) <= 0) {
+  if (inp.dash && !f.prevDash && legs > 0.3 && f.fatigue < 0.65 && (f.buffs.dashT ?? 0) <= 0) {
     const dir = m > 0.1 ? norm(want) : rotY(v(0, 0, -1), f.yaw);
-    f.vel = add(f.vel, mul(dir, 3.8 * f.stats.dash * legs * load));
-    f.fatigue = clamp(f.fatigue + (f.flags.has("shadowstep") ? 0.04 : 0.14) * f.stats.fatigue / load, 0, 1);
-    f.buffs.dashT = 0.9;
+    // A shove, not a teleport: the impulse is smaller and a laden fighter
+    // gets less of it, then the legs must haul the mass back down — a dash
+    // in plate is a committed stumble, not an escape button.
+    f.vel = add(f.vel, mul(dir, 2.7 * f.stats.dash * legs * load));
+    f.fatigue = clamp(f.fatigue + (f.flags.has("shadowstep") ? 0.05 : 0.17) * f.stats.fatigue / load, 0, 1);
+    f.buffs.dashT = 1.5;
     f.noise = 1;
   }
   if ((f.buffs.dashT ?? 0) > 0) f.buffs.dashT -= dt;
   f.prevDash = inp.dash;
 
   if (inp.kick && !f.prevKick && f.kickT <= 0 && legs > 0.45 && f.kind === "hero") {
-    f.kickT = 0.55;
-    f.fatigue = clamp(f.fatigue + 0.07, 0, 1);
+    // A kick under 25 kg of plate legs takes longer to throw and recover.
+    f.buffs.kickDur = 0.5 + armor * 0.0035;
+    f.kickT = f.buffs.kickDur;
+    f.fatigue = clamp(f.fatigue + 0.07 + armor * 0.001, 0, 1);
   }
   f.prevKick = inp.kick;
   if (f.kickT > 0) {
     const before = f.kickT;
     f.kickT -= dt;
-    if (before > 0.28 && f.kickT <= 0.28) resolveKick(world, f);
+    const mid = (f.buffs.kickDur ?? 0.55) * 0.52;
+    if (before > mid && f.kickT <= mid) resolveKick(world, f);
   }
 
   f.pos = add(f.pos, mul(add(f.vel, mul(f.leanVel, 0.45)), dt));
@@ -772,7 +798,10 @@ function physiology(world: World, f: Fighter, dt: number) {
 
   const resting = !f.input.attack && Math.hypot(f.vel.x, f.vel.z) < 0.6;
   const wounds = 1 - clamp(f.injuries.torso.trauma * 0.3, 0, 0.6);
-  if (!f.input.attack) f.fatigue = clamp(f.fatigue - (resting ? 0.08 : 0.05) * f.stats.recovery * wounds * dt, 0, 1);
+  // Breath comes back slower than it was spent: standing still recovers
+  // ~0.06/s, walking half that, holding a guard in front of an enemy less
+  // still. A fighter who swings constantly will be winded in half a minute.
+  if (!f.input.attack) f.fatigue = clamp(f.fatigue - (resting ? 0.062 : 0.037) * f.stats.recovery * wounds * (f.input.guard ? 0.55 : 1) * dt, 0, 1);
   checkDeath(world, f);
 
   if (f.ragdoll > 0 && f.alive) {
@@ -787,12 +816,14 @@ function physiology(world: World, f: Fighter, dt: number) {
   }
   if (f.ragdoll <= 0 && f.getUp < 1) f.getUp = Math.min(1, f.getUp + dt * 0.9);
 
-  // balance: inverted pendulum the legs try to keep upright
+  // balance: inverted pendulum the legs try to keep upright — softer and
+  // slower to recover than before, so a laden fighter sways visibly after
+  // a stop, a hit or a missed heavy swing before the legs catch him again.
   if (f.ragdoll <= 0 && f.alive) {
     const bal = f.stats.balance * Math.max(0.2, legHealth(f)) * (1 - f.fatigue * 0.45) * (f.buffs.root > 0 ? 3 : 1);
-    f.leanVel = add(f.leanVel, mul(add(mul(f.lean, -27 * bal), mul(f.leanVel, -6.4)), dt));
+    f.leanVel = add(f.leanVel, mul(add(mul(f.lean, -22 * bal), mul(f.leanVel, -5.6)), dt));
     f.lean = add(f.lean, mul(f.leanVel, dt));
-    if (Math.hypot(f.lean.x, f.lean.z) > 0.46 && f.kind !== "bell" && f.kind !== "hound") {
+    if (Math.hypot(f.lean.x, f.lean.z) > 0.5 && f.kind !== "bell" && f.kind !== "hound") {
       knockDown(f, 1.5, mul(f.leanVel, 1.2));
       log(world, `${f.name} теряет равновесие`);
     }
@@ -1071,15 +1102,24 @@ export function step(world: World, playerInput: Input, autoPlay = false) {
       if (!f.alive) continue;
       moveFighter(world, f, dt);
       if (f.input.thrust && !f.prevThrust && f.thrustT <= 0 && hasWeapon(f)) {
-        f.thrustT = 0.62;
+        // Per-weapon duration: a rondel punches out in ~0.34 s, a spear
+        // thrust takes ~0.5 s of whole-body extension and recovery.
+        f.buffs.thrustDur = thrustDuration(f);
+        f.thrustT = f.buffs.thrustDur;
         f.fatigue = clamp(f.fatigue + 0.02 * weaponDef(f).mass * f.stats.fatigue, 0, 1);
       }
       f.prevThrust = f.input.thrust;
       if (f.thrustT > 0) {
         const before = f.thrustT;
         f.thrustT -= bodyDt;
-        // the legs drive the body into the thrust
-        if (f.kind !== "hound" && before > 0.41 && f.thrustT <= 0.41 && f.ragdoll <= 0) f.vel = add(f.vel, mul(rotY(v(0, 0, 1), f.yaw), 2.2 * legHealth(f)));
+        // the legs drive the body into the thrust as the arm extends
+        const lungeAt = (f.buffs.thrustDur ?? 0.62) * 0.66;
+        if (f.kind !== "hound" && before > lungeAt && f.thrustT <= lungeAt && f.ragdoll <= 0) {
+          // A spear thrust is a step into the blow; a dagger thrust is mostly arm.
+          const wd = weaponDef(f);
+          const lunge = 2.2 * legHealth(f) * clamp(0.75 + wd.length * 0.25, 0.85, 1.25) * (wd.twoHanded ? 1.15 : 1);
+          f.vel = add(f.vel, mul(rotY(v(0, 0, 1), f.yaw), lunge));
+        }
       }
       if (f.ragdoll <= 0 && armHealth(f, "rArm") > 0) updateWeapon(f, bodyDt);
       if (f.weapon.stuck) updateStuck(world, f, bodyDt, f.id === world.controlledId ? world.aimWork : world.rand() * 0.7);

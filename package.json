@@ -10,8 +10,9 @@
     "db:push": "drizzle-kit push",
     "assets:characters": "python tools/build_rigged_characters.py",
     "assets:validate": "python tools/validate_character_assets.py",
-    "check": "npm run typecheck && npm run lint && npm run test:simulation && npm run build",
-    "test:simulation": "node tools/test_world_simulation.cjs"
+    "check": "npm run typecheck && npm run lint && npm run test:simulation && npm run test:combat && npm run build",
+    "test:simulation": "node tools/test_world_simulation.cjs",
+    "test:combat": "node tools/test_combat_feel.cjs"
   },
   "dependencies": {
     "@babylonjs/core": "^9.40.0",
