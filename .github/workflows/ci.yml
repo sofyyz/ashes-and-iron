@@ -1,0 +1,22 @@
+name: Validate project
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The archive intentionally omits a machine-generated lockfile. npm install
+      # creates one on first setup; commit package-lock.json for reproducible local installs.
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:simulation
+      - run: npm run build
